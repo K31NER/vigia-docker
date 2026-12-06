@@ -8,6 +8,8 @@ use std::time::{Duration, Instant};
 
 /// Por debajo de esto no vale la pena compactar.
 const MINIMO: u64 = 3 * 1024 * 1024 * 1024;
+/// Compactaciones que se guardan para el gráfico.
+const HISTORIAL: usize = 8;
 
 enum Resultado {
     Listo,
@@ -119,7 +121,16 @@ fn intentar() -> Resultado {
         config::cambiar_estado(|e| {
             e.compactando = false;
             if bien {
-                e.ultima = Some(Compactacion { cuando: config::ahora(), antes, despues });
+                let c = Compactacion { cuando: config::ahora(), antes, despues };
+                if e.historial.is_empty()
+                    && let Some(u) = e.ultima.clone()
+                {
+                    e.historial.push(u);
+                }
+                e.historial.push(c.clone());
+                let sobra = e.historial.len().saturating_sub(HISTORIAL);
+                e.historial.drain(..sobra);
+                e.ultima = Some(c);
                 e.aviso = None;
             } else {
                 e.aviso = Some("No se pudo compactar el disco (¿Docker o WSL seguían usándolo?).".into());

@@ -46,6 +46,8 @@ pub struct Estado {
     pub contenedores_a_reabrir: Vec<String>,
     pub compactando: bool,
     pub ultima: Option<Compactacion>,
+    /// Las últimas compactaciones (la más reciente al final), para el gráfico del resumen.
+    pub historial: Vec<Compactacion>,
     pub aviso: Option<String>,
 }
 

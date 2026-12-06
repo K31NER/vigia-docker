@@ -69,5 +69,9 @@ fn notch(p: &mut Pintor, t: &mut Toque, v: &Vista, x: f32, w: f32, mut y: f32) -
         y += 34.0;
         y = nota(p, "Tiempo sin el ratón encima de los indicadores (máximo 60 s).", GRIS, x, w, y) + 6.0;
     }
-    y
+    y = separador(p, x, der, y);
+    p.texto("Atajo de teclado", x, y + 12.0, 14.0, NORMAL, BLANCO, 0.0);
+    p.texto("Ctrl + Alt + D", der, y + 12.0, 13.0, NEGRITA, GRIS, 1.0);
+    y += 28.0;
+    nota(p, "Abre y cierra el notch desde cualquier ventana.", GRIS, x, w, y)
 }

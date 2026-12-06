@@ -24,11 +24,15 @@ disco virtual de Docker en WSL (`docker_data.vhdx`) crece pero nunca se encoge s
   - **Resumen**: disco, RAM y CPU; borrar caché de compilación o imágenes sin uso; cerrar Docker y
     compactar, o solo cerrarlo sin compactar.
   - **Contenedores**: agrupados por proyecto de compose; iniciar, detener o reiniciar un contenedor o el
-    grupo entero.
+    grupo entero. Los puertos publicados se abren en el navegador con un clic.
   - **Ajustes**: el tope, el margen de respaldo, reiniciar para compactar, compactar al cerrar Docker,
     **Notch ›** (modo pastilla y tiempo de vuelta) y ocultar.
 - **Compacta solo al cerrar Docker** si hay espacio que recuperar: antes hace `fstrim` dentro de Docker para
   que la compactación recupere de verdad.
+- **Avisa si un contenedor se cae**: si termina con error o sin memoria (no cuando lo detienes tú), la pastilla
+  se pone en ámbar con su nombre. Escucha los eventos de Docker por su tubería, sin preguntar cada pocos segundos.
+- **Historial de compactaciones** en el resumen: un mini gráfico del antes y el después.
+- **Atajo Ctrl + Alt + D** para abrir y cerrar el notch desde cualquier ventana.
 - **Avisa si pasas el tope**: la pastilla se marca con un contorno rojo y un mensaje corto.
 - **Margen de respaldo** (5 GB por defecto): si el disco pasa de tope + margen, aparece una ventana en el
   centro de la pantalla con 60 s de cuenta atrás. Si no se cancela, limpia la caché, cierra Docker, compacta
@@ -58,7 +62,8 @@ Las capturas usan datos de demostración (`VIGIA_DEMO`) sobre un fondo genérico
 
 ```powershell
 cargo build --release
-.	argeteleaseigia-docker.exe --instalar   # pide administrador una vez
+.	arget
+eleaseigia-docker.exe --instalar   # pide administrador una vez
 & "C:\Program Files\VigiaDocker\Vigia Docker.exe"
 ```
 

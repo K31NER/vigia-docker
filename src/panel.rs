@@ -19,7 +19,9 @@ use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, SIZE, WPARAM}
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForSystem, SetProcessDpiAwarenessContext};
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, RegisterHotKey, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 const FILETE: f32 = 14.0;
@@ -34,6 +36,7 @@ const RELOJ: usize = 1;
 const RELOJ_CUENTA: usize = 2;
 /// Con Docker abierto, la fila de indicadores vuelve sola a la pastilla al salir el ratón.
 const RELOJ_PASTILLA: usize = 3;
+const ATAJO: i32 = 1;
 /// Aviso antes de reiniciar Docker para compactar.
 const ESPERA_REINICIO: Duration = Duration::from_secs(60);
 static VENTANA: AtomicIsize = AtomicIsize::new(0);
@@ -171,6 +174,10 @@ pub fn correr() {
             std::ptr::null(),
         );
         VENTANA.store(hwnd as isize, Ordering::SeqCst);
+        // Ctrl + Alt + D (si otro programa ya lo tiene, simplemente no hay atajo).
+        if std::env::var_os("VIGIA_VOLCAR").is_none() {
+            RegisterHotKey(hwnd, ATAJO, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, u32::from(b'D'));
+        }
         medir_pantalla();
         con_app(|a| a.pintar(hwnd));
         ShowWindow(hwnd, SW_SHOWNOACTIVATE);
@@ -202,6 +209,19 @@ unsafe extern "system" fn procedimiento(hwnd: HWND, msg: u32, wp: WPARAM, lp: LP
             con_app(|a| {
                 if !a.abierto && a.encima.is_none() && a.cfg.pastilla {
                     a.compacto = true;
+                }
+                a.pintar(hwnd);
+            });
+            0
+        }
+        // Atajo global: abre la tarjeta o la cierra.
+        WM_HOTKEY => {
+            con_app(|a| {
+                a.abierto = !a.abierto;
+                a.compacto = false;
+                a.desplazamiento = 0.0;
+                if !a.abierto && a.cfg.pastilla {
+                    unsafe { SetTimer(hwnd, RELOJ_PASTILLA, a.cfg.pastilla_seg.clamp(1, 60) * 1000, None) };
                 }
                 a.pintar(hwnd);
             });
@@ -415,6 +435,8 @@ impl App {
                 self.cfg.pastilla_seg = if s >= 10 { s + 5 } else { s + 1 }.min(60);
                 self.guardar_cfg();
             }
+            Zona::Puerto(puerto) => abrir(&format!("http://localhost:{puerto}")),
+            Zona::Entendido => enviar(Accion::Entendido),
             Zona::Ocultar => std::process::exit(10),
         }
         self.pintar(hwnd);
@@ -435,6 +457,18 @@ impl App {
             (d.ram, d.ram_total, d.cpu) = (g(3.1), g(16.0), 14.0);
             (d.usado, d.cache, d.imagenes) = (Some(g(4.6)), Some(g(1.8)), Some(g(0.9)));
             d.vhdx = Some(g(8.4));
+            let c = |id: &str, n: &str, activo: bool, puertos: Vec<u16>| datos::Contenedor {
+                id: id.into(),
+                nombre: n.into(),
+                proyecto: Some("tienda".into()),
+                activo,
+                estado: if activo { "Activo" } else { "Detenido" },
+                puertos,
+            };
+            d.contenedores = Some(vec![c("a1", "api", false, vec![]), c("b2", "db", true, vec![5432]), c("c3", "web", true, vec![3000, 8080])]);
+            if std::env::var_os("VIGIA_CAIDA").is_some() {
+                d.caidas = vec![datos::Caida { id: "a1ffff".into(), nombre: "api".into(), proyecto: Some("tienda".into()), codigo: "1".into(), oom: false }];
+            }
         }
         // VIGIA_DISCO=GB: simula el tamaño del disco (para pruebas y capturas).
         if let Some(g) = std::env::var("VIGIA_DISCO").ok().and_then(|g| g.parse::<f64>().ok()) {
@@ -443,6 +477,10 @@ impl App {
         if self.estado_leido.elapsed() > Duration::from_secs(3) {
             self.estado = config::leer("estado.json");
             self.estado_leido = Instant::now();
+        }
+        if std::env::var_os("VIGIA_DEMO").is_some() {
+            let h = |a: f64, b: f64| config::Compactacion { cuando: self.estado.historial.first().map_or(0, |c| c.cuando), antes: (a * sistema::GB) as u64, despues: (b * sistema::GB) as u64 };
+            self.estado.historial = vec![h(18.2, 7.9), h(14.6, 6.8), h(21.3, 8.1), h(12.4, 6.5), h(16.9, 7.2), h(9.8, 6.1)];
         }
         let tope = (self.cfg.tope_gb * sistema::GB) as u64;
         let pasado = (d.docker && d.vhdx.is_some_and(|v| v > tope)) || std::env::var_os("VIGIA_ROJO").is_some();
@@ -763,4 +801,12 @@ fn presentar(hwnd: HWND, lienzo: &Pixmap, (px, py): (i32, i32)) {
         DeleteDC(mem);
         ReleaseDC(std::ptr::null_mut(), pantalla);
     }
+}
+
+/// Abre una dirección en el navegador predeterminado.
+fn abrir(url: &str) {
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    let ancho = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
+    let (verbo, dir) = (ancho("open"), ancho(url));
+    unsafe { ShellExecuteW(std::ptr::null_mut(), verbo.as_ptr(), dir.as_ptr(), std::ptr::null(), std::ptr::null(), SW_SHOWNORMAL) };
 }

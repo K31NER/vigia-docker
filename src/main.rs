@@ -4,6 +4,7 @@
 mod config;
 mod datos;
 mod dibujo;
+mod eventos;
 mod panel;
 mod sistema;
 mod tareas;

@@ -22,6 +22,19 @@ pub enum Accion {
     Refrescar,
     /// `docker start|stop|restart` sobre uno o varios contenedores.
     Contenedores(Vec<String>, &'static str),
+    /// Ya se vieron los avisos de contenedores caídos.
+    Entendido,
+}
+
+/// Un contenedor que terminó solo con error (o sin memoria).
+#[derive(Clone)]
+pub struct Caida {
+    /// ID completo (los de `docker ps` son el comienzo de este).
+    pub id: String,
+    pub nombre: String,
+    pub proyecto: Option<String>,
+    pub codigo: String,
+    pub oom: bool,
 }
 
 #[derive(Clone)]
@@ -31,6 +44,8 @@ pub struct Contenedor {
     pub proyecto: Option<String>,
     pub activo: bool,
     pub estado: &'static str,
+    /// Puertos publicados en el equipo (se abren en el navegador).
+    pub puertos: Vec<u16>,
 }
 
 #[derive(Default, Clone)]
@@ -49,6 +64,21 @@ pub struct Datos {
     pub trabajando: Option<&'static str>,
     /// None hasta la primera lectura.
     pub contenedores: Option<Vec<Contenedor>>,
+    /// Contenedores que se cayeron y aún no se han visto.
+    pub caidas: Vec<Caida>,
+}
+
+/// «0.0.0.0:8800->8000/tcp, [::]:8800->8000/tcp» → [8800].
+fn puertos(texto: &str) -> Vec<u16> {
+    let mut v: Vec<u16> = texto
+        .split(", ")
+        .filter_map(|p| p.split_once("->"))
+        .filter(|(_, destino)| destino.ends_with("/tcp"))
+        .filter_map(|(origen, _)| origen.rsplit(':').next()?.parse().ok())
+        .collect();
+    v.sort_unstable();
+    v.dedup();
+    v
 }
 
 /// Contenedores agrupados por proyecto de compose; los sueltos van al final.
@@ -92,7 +122,14 @@ fn leer_contenedores() -> Option<Vec<Contenedor>> {
             };
             let proyecto = etiqueta("com.docker.compose.project");
             let nombre = etiqueta("com.docker.compose.service").unwrap_or_else(|| txt("Names"));
-            Contenedor { id: txt("ID"), nombre, proyecto, activo: txt("State") == "running", estado: estado(&txt("State")) }
+            Contenedor {
+                id: txt("ID"),
+                nombre,
+                proyecto,
+                activo: txt("State") == "running",
+                estado: estado(&txt("State")),
+                puertos: puertos(&txt("Ports")),
+            }
         })
         .collect();
     lista.sort_by(|a, b| a.nombre.cmp(&b.nombre));
@@ -107,6 +144,8 @@ pub fn trabajador(datos: Arc<Mutex<Datos>>, rx: Receiver<Accion>, ver_contenedor
     // Para la CPU: tiempo de CPU de WSL entre dos lecturas.
     let mut previo: Option<(u64, Instant)> = None;
     let total = sistema::memoria_total();
+    // Escucha de eventos (contenedores caídos): un hilo mientras Docker responde.
+    let escuchando = Arc::new(AtomicBool::new(false));
     let cambiar = |f: &dyn Fn(&mut Datos)| {
         if let Ok(mut d) = datos.lock() {
             f(&mut d);
@@ -141,8 +180,20 @@ pub fn trabajador(datos: Arc<Mutex<Datos>>, rx: Receiver<Accion>, ver_contenedor
             d.vhdx = vhdx;
             if !docker {
                 d.contenedores = None;
+                d.caidas.clear();
             }
         });
+        if docker
+            && !escuchando.load(Ordering::Relaxed)
+            && let Some(tuberia) = crate::eventos::conectar()
+        {
+            escuchando.store(true, Ordering::Relaxed);
+            let (d, e) = (datos.clone(), escuchando.clone());
+            std::thread::spawn(move || {
+                crate::eventos::escuchar(tuberia, d, avisar);
+                e.store(false, Ordering::Relaxed);
+            });
+        }
         if ultima_tarea.is_none_or(|t| t.elapsed() > Duration::from_secs(60)) {
             let t = sistema::tarea_instalada();
             cambiar(&|d| d.tarea = Some(t));
@@ -182,7 +233,15 @@ pub fn trabajador(datos: Arc<Mutex<Datos>>, rx: Receiver<Accion>, ver_contenedor
                     });
                     Some(("Cerrando Docker para compactar", vec!["desktop".into(), "stop".into()]))
                 }
+                Accion::Entendido => {
+                    cambiar(&|d| d.caidas.clear());
+                    None
+                }
                 Accion::Contenedores(ids, op) => {
+                    if op != "stop" {
+                        // Volver a levantarlo es darse por enterado.
+                        cambiar(&|d| d.caidas.retain(|c| !ids.iter().any(|i| c.id.starts_with(i.as_str()))));
+                    }
                     let texto = match op {
                         "start" => "Iniciando",
                         "stop" => "Deteniendo",
@@ -233,5 +292,17 @@ pub fn trabajador(datos: Arc<Mutex<Datos>>, rx: Receiver<Accion>, ver_contenedor
             }
             ultima_medida = Some(Instant::now());
         }
+    }
+}
+
+#[cfg(test)]
+mod pruebas {
+    #[test]
+    fn puertos_publicados() {
+        assert_eq!(super::puertos("0.0.0.0:8800->8000/tcp, [::]:8800->8000/tcp"), vec![8800]);
+        assert_eq!(super::puertos("0.0.0.0:5432->5432/tcp, 0.0.0.0:80->80/tcp"), vec![80, 5432]);
+        assert_eq!(super::puertos("5432/tcp"), Vec::<u16>::new());
+        assert_eq!(super::puertos("0.0.0.0:53->53/udp"), Vec::<u16>::new());
+        assert_eq!(super::puertos(""), Vec::<u16>::new());
     }
 }

@@ -51,3 +51,32 @@ pub fn fila(p: &mut Pintor, v: &Vista, inicio: f32, engrane_activo: bool) {
     }
     p.icono(I_AJUSTES, inicio + ANCHO_FILA - 14.0, medio, 22.0, if engrane_activo { BLANCO } else { GRIS });
 }
+
+/// Aviso de contenedores que se cayeron, con «Entendido» para quitarlo.
+pub fn caidas(p: &mut Pintor, t: &mut Toque, v: &Vista, x: f32, w: f32, y: f32) -> f32 {
+    let c = &v.d.caidas;
+    let Some(primera) = c.first() else { return y };
+    let texto = if c.len() == 1 {
+        let de = primera.proyecto.as_ref().map(|p| format!(" ({p})")).unwrap_or_default();
+        if primera.oom {
+            format!("{}{de} se cayó: se quedó sin memoria.", primera.nombre)
+        } else {
+            format!("{}{de} se cayó con código {}.", primera.nombre, primera.codigo)
+        }
+    } else {
+        let nombres: Vec<&str> = c.iter().take(3).map(|x| x.nombre.as_str()).collect();
+        let mas = if c.len() > 3 { format!(" y {} más", c.len() - 3) } else { String::new() };
+        format!("Se cayeron {} contenedores: {}{mas}.", c.len(), nombres.join(", "))
+    };
+    let y = aviso(p, x, w, y, AMARILLO, &texto) + 6.0;
+    let (bw, bh) = (92.0, 26.0);
+    let encima = t.zona(x + w - bw, y, bw, bh, Zona::Entendido);
+    p.rect(x + w - bw, y, bw, bh, 8.0, if encima { BOTON_ENCIMA } else { BOTON });
+    p.texto("Entendido", x + w - bw / 2.0, y + bh / 2.0, 12.5, NORMAL, BLANCO, 0.5);
+    y + bh + 10.0
+}
+
+/// ¿Este contenedor (ID corto de `docker ps`) está entre los caídos?
+pub fn caido(v: &Vista, id: &str) -> bool {
+    !id.is_empty() && v.d.caidas.iter().any(|c| c.id.starts_with(id))
+}

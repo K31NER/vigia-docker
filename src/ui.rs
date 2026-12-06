@@ -33,6 +33,7 @@ pub const I_ABAJO: u32 = 0xe5cf;
 pub const I_DERECHA: u32 = 0xe5cc;
 pub const I_CERRAR: u32 = 0xe8ac;
 pub const I_IZQUIERDA: u32 = 0xe5cb;
+pub const I_ABRIR: u32 = 0xe89e;
 pub const I_NOTCH: u32 = 0xe30b;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -74,6 +75,10 @@ pub enum Zona {
     Iniciar(usize),
     Detener(usize),
     Reiniciar(usize),
+    /// Abrir http://localhost:puerto en el navegador.
+    Puerto(u16),
+    /// Ya se vieron los contenedores caídos.
+    Entendido,
 }
 
 #[derive(Clone, Copy)]

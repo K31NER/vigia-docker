@@ -22,6 +22,9 @@ pub fn pastilla(v: &Vista) -> (u32, String, Rgba) {
     if v.pasado {
         let usado = v.d.vhdx.map(sistema::gb).unwrap_or_default();
         (I_AVISO, format!("Disco en {usado} · tope {:.0} GB", v.cfg.tope_gb), ROJO)
+    } else if let Some(c) = v.d.caidas.first() {
+        let texto = if v.d.caidas.len() == 1 { format!("{} se cayó", c.nombre) } else { format!("Se cayeron {} contenedores", v.d.caidas.len()) };
+        (I_AVISO, texto, AMARILLO)
     } else if let Some(t) = v.d.trabajando {
         (I_ENCENDER, format!("{t}…"), AMARILLO)
     } else {

@@ -16,6 +16,7 @@ pub fn dibujar(p: &mut Pintor, t: &mut Toque, v: &Vista, x: f32, w: f32, mut y: 
         return y + 24.0;
     }
     let libre = v.d.trabajando.is_none();
+    y = super::caidas(p, t, v, x, w, y);
     for (gi, (nombre, indices)) in grupos(lista).iter().enumerate() {
         let activos = indices.iter().filter(|&&i| lista[i].activo).count();
         let abierto = v.expandidos.contains(nombre);
@@ -42,10 +43,12 @@ pub fn dibujar(p: &mut Pintor, t: &mut Toque, v: &Vista, x: f32, w: f32, mut y: 
         if abierto {
             for &i in indices {
                 let c = &lista[i];
-                p.circulo(x + 34.0, y + 14.0, 3.5, if c.activo { VERDE } else { APAGADO });
+                let cayo = super::caido(v, &c.id) && !c.activo;
+                p.circulo(x + 34.0, y + 14.0, 3.5, if cayo { AMARILLO } else if c.activo { VERDE } else { APAGADO });
                 let nombre = recortar(p, &c.nombre, 13.0, NORMAL, w - 46.0 - 140.0);
                 let ancho = p.texto(&nombre, x + 46.0, y + 14.0, 13.0, NORMAL, BLANCO, 0.0);
-                p.texto(c.estado, x + 46.0 + ancho + 8.0, y + 14.0, 12.0, NORMAL, GRIS, 0.0);
+                let (estado, color) = if cayo { ("Se cayó", AMARILLO) } else { (c.estado, GRIS) };
+                p.texto(estado, x + 46.0 + ancho + 8.0, y + 14.0, 12.0, NORMAL, color, 0.0);
                 if libre {
                     if c.activo {
                         boton_icono(p, t, Zona::Reiniciar(i), I_REINICIAR, der - 52.0, y + 14.0, GRIS);
@@ -55,6 +58,23 @@ pub fn dibujar(p: &mut Pintor, t: &mut Toque, v: &Vista, x: f32, w: f32, mut y: 
                     }
                 }
                 y += 30.0;
+                // Puertos publicados: tocar uno lo abre en el navegador.
+                if c.activo && !c.puertos.is_empty() {
+                    let mut px = x + 46.0;
+                    for &puerto in c.puertos.iter().take(4) {
+                        let texto = format!(":{puerto}");
+                        let pw = p.fuentes.ancho(NORMAL, 12.0, &texto) + 30.0;
+                        if px + pw > der {
+                            break;
+                        }
+                        let encima = t.zona(px, y - 4.0, pw, 22.0, Zona::Puerto(puerto));
+                        p.rect(px, y - 4.0, pw, 22.0, 7.0, if encima { BOTON_ENCIMA } else { BOTON });
+                        p.icono(I_ABRIR, px + 11.0, y + 7.0, 13.0, if encima { BLANCO } else { GRIS });
+                        p.texto(&texto, px + 21.0, y + 7.0, 12.0, NORMAL, if encima { BLANCO } else { GRIS }, 0.0);
+                        px += pw + 6.0;
+                    }
+                    y += 26.0;
+                }
             }
             y += 6.0;
         }
