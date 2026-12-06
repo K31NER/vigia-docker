@@ -426,6 +426,20 @@ impl App {
         if std::env::var_os("VIGIA_DORMIDO").is_some() {
             d.docker = false;
         }
+        // VIGIA_DEMO: Docker abierto con datos inventados (capturas del README sin depender del equipo).
+        if std::env::var_os("VIGIA_DEMO").is_some() {
+            let g = |x: f64| (x * sistema::GB) as u64;
+            d.docker = true;
+            d.trabajando = None;
+            d.tarea = Some(true);
+            (d.ram, d.ram_total, d.cpu) = (g(3.1), g(16.0), 14.0);
+            (d.usado, d.cache, d.imagenes) = (Some(g(4.6)), Some(g(1.8)), Some(g(0.9)));
+            d.vhdx = Some(g(8.4));
+        }
+        // VIGIA_DISCO=GB: simula el tamaño del disco (para pruebas y capturas).
+        if let Some(g) = std::env::var("VIGIA_DISCO").ok().and_then(|g| g.parse::<f64>().ok()) {
+            d.vhdx = Some((g * sistema::GB) as u64);
+        }
         if self.estado_leido.elapsed() > Duration::from_secs(3) {
             self.estado = config::leer("estado.json");
             self.estado_leido = Instant::now();

@@ -38,6 +38,22 @@ disco virtual de Docker en WSL (`docker_data.vhdx`) crece pero nunca se encoge s
 - **Liviano**: ventana nativa de Windows con transparencia por píxel, sin motor gráfico (~12 MB de RAM;
   el vigilante de fondo, ~8 MB). La lista de contenedores solo se consulta mientras se ve.
 
+## Capturas
+
+| Nivel 1 · en reposo con Docker encendido | Nivel 2 · indicadores |
+| --- | --- |
+| ![Pastilla con «Docker encendido»](docs/capturas/nivel-1-pastilla.png) | ![Disco, RAM y CPU](docs/capturas/nivel-2-indicadores.png) |
+
+**Nivel 3 · tarjeta con pestañas**
+
+![Tarjeta desplegada con el resumen](docs/capturas/nivel-3-tarjeta.png)
+
+| Pasó el tope: contorno rojo | Pasó tope + margen: aviso para compactar |
+| --- | --- |
+| ![Pastilla con contorno rojo](docs/capturas/aviso-tope.png) | ![Ventana con cuenta atrás](docs/capturas/aviso-compactar.png) |
+
+Las capturas usan datos de demostración (`VIGIA_DEMO`) sobre un fondo genérico.
+
 ## Instalación
 
 ```powershell
