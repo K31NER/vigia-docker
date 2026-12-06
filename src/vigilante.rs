@@ -1,7 +1,7 @@
 //! Proceso de fondo (casi sin memoria): abre la barra cuando se abre Docker y compacta cuando se cierra.
 
-use crate::config::{self, Config, Estado};
-use crate::sistema::{self, BASE, GB, TAREA, oculto};
+use crate::config::{self, Compactacion, Config, Estado};
+use crate::sistema::{self, BASE, COMPACTADO_BIEN, COMPACTADO_FALLO, GB, TAREA, oculto};
 use std::process::{Child, Command};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
@@ -104,24 +104,31 @@ fn intentar() -> Resultado {
     config::cambiar_estado(|e| {
         e.forzar = false;
         e.aviso = None;
+        e.compactando = true;
     });
-    let inicio = config::ahora();
-    oculto("schtasks", &["/run", "/tn", TAREA]);
-    if est.reabrir {
-        // Esperar a que termine la compactación y volver a abrir Docker.
-        std::thread::spawn(move || {
-            let limite = Instant::now() + Duration::from_secs(600);
-            while Instant::now() < limite {
-                sleep(Duration::from_secs(3));
-                let e: Estado = config::leer("estado.json");
-                let terminada = e.ultima.as_ref().is_some_and(|u| u.cuando >= inicio) || e.aviso.is_some();
-                if terminada && !e.compactando {
-                    break;
-                }
+    // La tarea (elevada) solo corre diskpart y avisa con un evento; el estado lo lleva el vigilante,
+    // así el proceso de administrador no escribe en las carpetas del usuario.
+    let antes = sistema::tam_vhdx().unwrap_or(0);
+    let eventos = [sistema::crear_evento(COMPACTADO_BIEN), sistema::crear_evento(COMPACTADO_FALLO)];
+    let reabrir = est.reabrir;
+    std::thread::spawn(move || {
+        let lanzada = sistema::oculto_sistema("schtasks.exe", &["/run", "/tn", TAREA]).is_some_and(|o| o.status.success());
+        // La tarea tiene 15 min como máximo.
+        let bien = lanzada && sistema::esperar_eventos(&eventos, 16 * 60 * 1000) == Some(0);
+        let despues = sistema::tam_vhdx().unwrap_or(antes);
+        config::cambiar_estado(|e| {
+            e.compactando = false;
+            if bien {
+                e.ultima = Some(Compactacion { cuando: config::ahora(), antes, despues });
+                e.aviso = None;
+            } else {
+                e.aviso = Some("No se pudo compactar el disco (¿Docker o WSL seguían usándolo?).".into());
             }
-            reabrir_si_toca(&config::leer("estado.json"));
         });
-    }
+        if reabrir {
+            reabrir_si_toca(&config::leer("estado.json"));
+        }
+    });
     Resultado::Listo
 }
 

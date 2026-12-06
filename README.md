@@ -58,15 +58,28 @@ Las capturas usan datos de demostración (`VIGIA_DEMO`) sobre un fondo genérico
 
 ```powershell
 cargo build --release
-copy target\release\vigia-docker.exe "Vigia Docker.exe"
-.\"Vigia Docker.exe" --instalar   # pide administrador una vez
-.\"Vigia Docker.exe"
+.	argeteleaseigia-docker.exe --instalar   # pide administrador una vez
+& "C:\Program Files\VigiaDocker\Vigia Docker.exe"
 ```
 
-`--instalar` crea la tarea programada que compacta (así no pide permiso cada vez) y hace que el vigilante
-arranque con Windows. `--desinstalar` lo quita. Los ajustes quedan en `%APPDATA%\VigiaDocker`.
+`--instalar` copia el programa a `C:\Program Files\VigiaDocker`, crea la tarea programada que compacta (así
+no pide permiso cada vez) y hace que el vigilante arranque con Windows desde ahí. Para actualizar, se vuelve a
+correr `--instalar` con la versión nueva. `--desinstalar` quita la tarea y el arranque. Los ajustes quedan en
+`%APPDATA%\VigiaDocker`; el registro de las compactaciones, en `Program Files\VigiaDocker\compactar.log`.
 
 Requisitos: Windows 10/11 con Docker Desktop sobre WSL 2.
+
+## Seguridad
+
+La compactación corre como administrador sin preguntar (tarea programada), así que esa parte está cerrada:
+
+- El programa que corre la tarea está en Program Files, donde solo escribe un administrador; si se lanza
+  desde otra carpeta, se niega a compactar.
+- `diskpart`, `schtasks` y `reg` se llaman por su ruta en System32, no se buscan en la carpeta ni en el PATH.
+- La ruta del disco se pide a Windows (no a variables de entorno), se valida, y el guion va directo a diskpart
+  sin archivos temporales.
+- La parte elevada no escribe en las carpetas del usuario: avisa que terminó con un evento de Windows y el
+  vigilante, sin permisos, guarda el resultado.
 
 ## Créditos
 

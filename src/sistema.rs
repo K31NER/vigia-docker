@@ -67,8 +67,109 @@ pub fn exe() -> PathBuf {
     std::env::current_exe().unwrap_or_default()
 }
 
+/// Carpeta conocida de Windows pedida a la API (no a las variables de entorno, que el usuario puede cambiar
+/// sin ser administrador y llegan tal cual al proceso elevado).
+fn carpeta_conocida(id: &windows_sys::core::GUID) -> Option<PathBuf> {
+    use windows_sys::Win32::System::Com::CoTaskMemFree;
+    use windows_sys::Win32::UI::Shell::SHGetKnownFolderPath;
+    let mut p: windows_sys::core::PWSTR = std::ptr::null_mut();
+    let hr = unsafe { SHGetKnownFolderPath(id, 0, std::ptr::null_mut(), &mut p) };
+    if p.is_null() {
+        return None;
+    }
+    let ruta = (hr == 0).then(|| {
+        let largo = (0..).take_while(|&i| unsafe { *p.add(i) } != 0).count();
+        PathBuf::from(String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(p, largo) }))
+    });
+    unsafe { CoTaskMemFree(p as *const _) };
+    ruta
+}
+
+/// Donde se instala: dentro de Program Files solo escribe un administrador, así nadie puede cambiar
+/// el programa que la tarea programada corre con permisos elevados.
+pub fn carpeta_instalada() -> Option<PathBuf> {
+    carpeta_conocida(&windows_sys::Win32::UI::Shell::FOLDERID_ProgramFiles).map(|p| p.join("VigiaDocker"))
+}
+
+pub fn exe_instalado() -> Option<PathBuf> {
+    carpeta_instalada().map(|c| c.join("Vigia Docker.exe"))
+}
+
+/// ¿Corre este programa desde la carpeta protegida?
+pub fn corre_instalado() -> bool {
+    let normal = |p: PathBuf| std::fs::canonicalize(p).ok().map(|p| p.to_string_lossy().to_lowercase());
+    match (exe_instalado().and_then(normal), normal(exe())) {
+        (Some(a), Some(b)) => a == b,
+        _ => false,
+    }
+}
+
+/// Ruta completa de un programa de Windows (System32): no se busca en la carpeta del programa ni en el PATH.
+pub fn sistema32(programa: &str) -> PathBuf {
+    use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
+    let mut buf = [0u16; 260];
+    let n = unsafe { GetSystemDirectoryW(buf.as_mut_ptr(), buf.len() as u32) } as usize;
+    let dir = if n > 0 && n < buf.len() { String::from_utf16_lossy(&buf[..n]) } else { r"C:\Windows\System32".into() };
+    PathBuf::from(dir).join(programa)
+}
+
+/// Como `oculto`, pero con un programa de System32 por ruta completa.
+pub fn oculto_sistema(programa: &str, args: &[&str]) -> Option<Output> {
+    Command::new(sistema32(programa)).args(args).creation_flags(SIN_VENTANA).output().ok()
+}
+
 pub fn ruta_vhdx() -> PathBuf {
-    PathBuf::from(std::env::var("LOCALAPPDATA").unwrap_or_default()).join(r"Docker\wsl\disk\docker_data.vhdx")
+    static RUTA: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    RUTA.get_or_init(|| {
+        carpeta_conocida(&windows_sys::Win32::UI::Shell::FOLDERID_LocalAppData)
+            .unwrap_or_default()
+            .join(r"Docker\wsl\disk\docker_data.vhdx")
+    })
+    .clone()
+}
+
+/// Eventos con los que la compactación (elevada) avisa al vigilante que terminó, sin escribir en sus archivos.
+pub const COMPACTADO_BIEN: &str = r"Local\VigiaDockerCompactadoBien";
+pub const COMPACTADO_FALLO: &str = r"Local\VigiaDockerCompactadoFallo";
+
+/// Crea (o abre) un evento con nombre y lo deja sin señalar. Se devuelve como número para pasarlo entre hilos.
+pub fn crear_evento(nombre: &str) -> isize {
+    use windows_sys::Win32::System::Threading::{CreateEventW, ResetEvent};
+    let n = ancho(nombre);
+    let h = unsafe { CreateEventW(std::ptr::null(), 1, 0, n.as_ptr()) };
+    if !h.is_null() {
+        unsafe { ResetEvent(h) };
+    }
+    h as isize
+}
+
+pub fn senalar(nombre: &str) {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{EVENT_MODIFY_STATE, OpenEventW, SetEvent};
+    let n = ancho(nombre);
+    let h = unsafe { OpenEventW(EVENT_MODIFY_STATE, 0, n.as_ptr()) };
+    if !h.is_null() {
+        unsafe {
+            SetEvent(h);
+            CloseHandle(h);
+        }
+    }
+}
+
+/// Espera a cualquiera de los eventos: Some(índice) del que llegó, None si se acabó el tiempo.
+pub fn esperar_eventos(eventos: &[isize], ms: u32) -> Option<usize> {
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
+    use windows_sys::Win32::System::Threading::WaitForMultipleObjects;
+    let hs: Vec<HANDLE> = eventos.iter().map(|&h| h as HANDLE).collect();
+    if hs.iter().any(|h| h.is_null()) {
+        return None;
+    }
+    let r = unsafe { WaitForMultipleObjects(hs.len() as u32, hs.as_ptr(), 0, ms) };
+    for h in hs {
+        unsafe { CloseHandle(h) };
+    }
+    let i = r.wrapping_sub(WAIT_OBJECT_0) as usize;
+    (i < eventos.len()).then_some(i)
 }
 
 pub fn tam_vhdx() -> Option<u64> {
@@ -207,7 +308,7 @@ pub fn distros_abiertas() -> Vec<String> {
 }
 
 pub fn tarea_instalada() -> bool {
-    oculto("schtasks", &["/query", "/tn", TAREA]).is_some_and(|o| o.status.success())
+    oculto_sistema("schtasks.exe", &["/query", "/tn", TAREA]).is_some_and(|o| o.status.success())
 }
 
 /// Vuelve a lanzar este programa como administrador (Windows pide permiso).

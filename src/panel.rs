@@ -756,6 +756,8 @@ fn presentar(hwnd: HWND, lienzo: &Pixmap, (px, py): (i32, i32)) {
             let mezcla = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA as u8 };
             UpdateLayeredWindow(hwnd, pantalla, &pos, &tam, mem, &origen, 0, &mezcla, ULW_ALPHA);
             SelectObject(mem, viejo);
+        }
+        if !bmp.is_null() {
             DeleteObject(bmp);
         }
         DeleteDC(mem);
