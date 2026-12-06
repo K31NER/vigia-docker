@@ -10,19 +10,23 @@
 
 ## Qué hace
 
-El disco virtual de Docker Desktop en WSL (`docker_data.vhdx`) crece pero nunca se encoge: aunque borres
-imágenes o caché, el archivo sigue ocupando lo mismo en Windows. Vigía Docker se encarga de eso.
+Maneja Docker de forma visual sin abrir Docker Desktop, y se ocupa de que su disco no crezca sin control: el
+disco virtual de Docker en WSL (`docker_data.vhdx`) crece pero nunca se encoge solo.
 
-- **Notch arriba en el centro**, como el de una Mac, que aparece solo cuando Docker Desktop está abierto.
-  Muestra el disco frente a un tope (15 GB por defecto), la RAM y la CPU de WSL.
-- **Al tocarlo se despliega** con los detalles, el tope configurable y botones para borrar la caché de
-  compilación o las imágenes sin uso, o cerrar Docker y compactar.
+- **Notch arriba en el centro**, como el de una Mac. Con Docker abierto muestra el disco frente a un tope
+  (15 GB por defecto), la RAM y la CPU de WSL. Con Docker apagado queda una pastilla mínima con el botón
+  **Encender Docker**.
+- **Al tocarlo se despliega** con tres pestañas:
+  - **Resumen**: disco, RAM y CPU; borrar caché de compilación o imágenes sin uso; cerrar Docker y compactar.
+  - **Contenedores**: agrupados por proyecto de compose; iniciar, detener o reiniciar un contenedor o el
+    grupo entero.
+  - **Ajustes**: el tope, compactar al cerrar Docker y ocultar el notch.
 - **Compacta solo al cerrar Docker** si hay espacio que recuperar: antes hace `fstrim` dentro de Docker para
   que la compactación recupere de verdad.
 - **Avisa si pasas el tope**: el anillo se pone rojo y la tarjeta se abre sola.
 - **No toca tus datos**: nunca borra contenedores ni volúmenes, solo caché e imágenes que ningún contenedor usa.
-- **Liviano**: ventana nativa de Windows con transparencia por píxel (~12 MB de RAM con Docker abierto,
-  ~8 MB el vigilante de fondo).
+- **Liviano**: ventana nativa de Windows con transparencia por píxel, sin motor gráfico (~12 MB de RAM;
+  el vigilante de fondo, ~8 MB). La lista de contenedores solo se consulta mientras se ve.
 
 ## Instalación
 

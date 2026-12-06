@@ -2,11 +2,14 @@
 #![windows_subsystem = "windows"]
 
 mod config;
+mod datos;
 mod dibujo;
 mod panel;
 mod sistema;
 mod tareas;
+mod ui;
 mod vigilante;
+mod vistas;
 
 fn main() {
     match std::env::args().nth(1).as_deref() {

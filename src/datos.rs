@@ -1,0 +1,209 @@
+//! Lo que el notch muestra y las órdenes que manda a Docker. Todo corre en un hilo aparte.
+
+use crate::config;
+use crate::sistema;
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::Receiver;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+pub enum Accion {
+    LimpiarCache,
+    LimpiarImagenes,
+    CerrarYCompactar,
+    Permiso,
+    Encender,
+    /// Despierta al hilo para pedir la lista de contenedores ya.
+    Refrescar,
+    /// `docker start|stop|restart` sobre uno o varios contenedores.
+    Contenedores(Vec<String>, &'static str),
+}
+
+#[derive(Clone)]
+pub struct Contenedor {
+    pub id: String,
+    pub nombre: String,
+    pub proyecto: Option<String>,
+    pub activo: bool,
+    pub estado: &'static str,
+}
+
+#[derive(Default, Clone)]
+pub struct Datos {
+    /// Docker Desktop abierto.
+    pub docker: bool,
+    pub vhdx: Option<u64>,
+    pub usado: Option<u64>,
+    pub ram: u64,
+    pub ram_total: u64,
+    pub cpu: f32,
+    pub cache: Option<u64>,
+    pub imagenes: Option<u64>,
+    /// None mientras no se ha comprobado (no se muestra «Dar permiso» por un instante).
+    pub tarea: Option<bool>,
+    pub trabajando: Option<&'static str>,
+    /// None hasta la primera lectura.
+    pub contenedores: Option<Vec<Contenedor>>,
+}
+
+/// Contenedores agrupados por proyecto de compose; los sueltos van al final.
+pub fn grupos(c: &[Contenedor]) -> Vec<(String, Vec<usize>)> {
+    let mut g: BTreeMap<(bool, String), Vec<usize>> = BTreeMap::new();
+    for (i, x) in c.iter().enumerate() {
+        let clave = match &x.proyecto {
+            Some(p) => (false, p.clone()),
+            None => (true, "Sin proyecto".to_string()),
+        };
+        g.entry(clave).or_default().push(i);
+    }
+    g.into_iter().map(|((_, n), v)| (n, v)).collect()
+}
+
+fn estado(s: &str) -> &'static str {
+    match s {
+        "running" => "Activo",
+        "exited" => "Detenido",
+        "paused" => "En pausa",
+        "restarting" => "Reiniciando",
+        "created" => "Creado",
+        "dead" => "Caído",
+        _ => "Otro",
+    }
+}
+
+fn leer_contenedores() -> Option<Vec<Contenedor>> {
+    let o = sistema::oculto("docker", &["ps", "-a", "--format", "{{json .}}"])?;
+    if !o.status.success() {
+        return None;
+    }
+    let mut lista: Vec<Contenedor> = String::from_utf8_lossy(&o.stdout)
+        .lines()
+        .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+        .map(|v| {
+            let txt = |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
+            let etiquetas = txt("Labels");
+            let etiqueta = |k: &str| {
+                etiquetas.split(',').find_map(|e| e.strip_prefix(k).and_then(|r| r.strip_prefix('='))).map(str::to_string)
+            };
+            let proyecto = etiqueta("com.docker.compose.project");
+            let nombre = etiqueta("com.docker.compose.service").unwrap_or_else(|| txt("Names"));
+            Contenedor { id: txt("ID"), nombre, proyecto, activo: txt("State") == "running", estado: estado(&txt("State")) }
+        })
+        .collect();
+    lista.sort_by(|a, b| a.nombre.cmp(&b.nombre));
+    Some(lista)
+}
+
+/// CPU y RAM cada 3 s (baratas); los contenedores solo mientras se ven; el disco por dentro cada 10 min.
+pub fn trabajador(datos: Arc<Mutex<Datos>>, rx: Receiver<Accion>, ver_contenedores: Arc<AtomicBool>, avisar: fn()) {
+    let nucleos = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1) as f32;
+    let mut ultima_medida: Option<Instant> = None;
+    let mut ultima_tarea: Option<Instant> = None;
+    // Para la CPU: tiempo de CPU de WSL entre dos lecturas.
+    let mut previo: Option<(u64, Instant)> = None;
+    let total = sistema::memoria_total();
+    let cambiar = |f: &dyn Fn(&mut Datos)| {
+        if let Ok(mut d) = datos.lock() {
+            f(&mut d);
+        }
+        avisar();
+    };
+    loop {
+        let accion = rx.recv_timeout(Duration::from_secs(3)).ok();
+        let (mut ram, mut tiempo, mut docker) = (0u64, 0u64, false);
+        for pr in sistema::procesos() {
+            if pr.nombre.to_ascii_lowercase().starts_with("vmmem") {
+                ram += pr.memoria;
+                tiempo += pr.tiempo;
+            }
+            docker |= sistema::es_docker(&pr.nombre);
+        }
+        let ahora = Instant::now();
+        let cpu = match previo {
+            Some((t, cuando)) if tiempo >= t => {
+                let pared = ahora.duration_since(cuando).as_secs_f32() * 1e7;
+                (tiempo - t) as f32 / (pared * nucleos) * 100.0
+            }
+            _ => 0.0,
+        };
+        previo = Some((tiempo, ahora));
+        let vhdx = sistema::tam_vhdx();
+        cambiar(&|d| {
+            d.docker = docker;
+            d.ram = ram;
+            d.ram_total = total;
+            d.cpu = cpu.clamp(0.0, 100.0);
+            d.vhdx = vhdx;
+            if !docker {
+                d.contenedores = None;
+            }
+        });
+        if ultima_tarea.is_none_or(|t| t.elapsed() > Duration::from_secs(60)) {
+            let t = sistema::tarea_instalada();
+            cambiar(&|d| d.tarea = Some(t));
+            ultima_tarea = Some(Instant::now());
+        }
+
+        if let Some(a) = accion {
+            let orden: Option<(&'static str, Vec<String>)> = match a {
+                Accion::LimpiarCache => Some(("Borrando la caché de compilación", vec!["builder".into(), "prune".into(), "-a".into(), "-f".into()])),
+                Accion::LimpiarImagenes => Some(("Borrando imágenes sin uso", vec!["image".into(), "prune".into(), "-a".into(), "-f".into()])),
+                Accion::CerrarYCompactar => {
+                    config::cambiar_estado(|e| e.forzar = true);
+                    Some(("Cerrando Docker", vec!["desktop".into(), "stop".into()]))
+                }
+                Accion::Encender => Some(("Encendiendo Docker", vec!["desktop".into(), "start".into()])),
+                Accion::Contenedores(ids, op) => {
+                    let texto = match op {
+                        "start" => "Iniciando",
+                        "stop" => "Deteniendo",
+                        _ => "Reiniciando",
+                    };
+                    Some((texto, std::iter::once(op.to_string()).chain(ids).collect()))
+                }
+                Accion::Permiso => {
+                    sistema::como_admin("--instalar");
+                    ultima_tarea = Some(Instant::now() - Duration::from_secs(50));
+                    None
+                }
+                Accion::Refrescar => None,
+            };
+            if let Some((texto, args)) = orden {
+                cambiar(&|d| d.trabajando = Some(texto));
+                let args: Vec<&str> = args.iter().map(String::as_str).collect();
+                sistema::oculto("docker", &args);
+                cambiar(&|d| d.trabajando = None);
+                if args.first() != Some(&"start") && args.first() != Some(&"stop") && args.first() != Some(&"restart") {
+                    ultima_medida = None;
+                }
+            }
+        }
+
+        if docker && ver_contenedores.load(Ordering::Relaxed)
+            && let Some(lista) = leer_contenedores()
+        {
+            cambiar(&|d| d.contenedores = Some(lista.clone()));
+        }
+        if docker && ultima_medida.is_none_or(|t| t.elapsed() > Duration::from_secs(600)) && sistema::motor_listo() {
+            cambiar(&|d| d.trabajando = Some("Midiendo el disco"));
+            let usado = sistema::recortar();
+            let (cache, imagenes) = sistema::recuperable_docker();
+            cambiar(&|d| {
+                d.trabajando = None;
+                if usado.is_some() {
+                    d.usado = usado;
+                }
+                d.cache = cache;
+                d.imagenes = imagenes;
+            });
+            if let Some(u) = usado {
+                config::cambiar_estado(|e| {
+                    e.usado = Some(u);
+                    e.usado_cuando = config::ahora();
+                });
+            }
+            ultima_medida = Some(Instant::now());
+        }
+    }
+}

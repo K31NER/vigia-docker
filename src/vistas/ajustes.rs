@@ -1,0 +1,27 @@
+//! Ajustes: el tope, compactar al cerrar, el permiso y ocultar.
+
+use super::Vista;
+use crate::dibujo::{NEGRITA, NORMAL, Pintor};
+use crate::ui::*;
+
+pub fn dibujar(p: &mut Pintor, t: &mut Toque, v: &Vista, x: f32, w: f32, mut y: f32) -> f32 {
+    let der = x + w;
+    p.texto("Tope del disco", x, y + 14.0, 14.0, NORMAL, BLANCO, 0.0);
+    mini_boton(p, t, Zona::Mas, "+", der - 30.0, y + 2.0);
+    p.texto(&format!("{:.0} GB", v.cfg.tope_gb), der - 38.0, y + 14.0, 14.0, NEGRITA, BLANCO, 1.0);
+    mini_boton(p, t, Zona::Menos, "−", der - 120.0, y + 2.0);
+    y += 34.0;
+    y = nota(p, "Si el disco de Docker pasa de aquí, el notch se pone en rojo y te avisa.", GRIS, x, w, y) + 6.0;
+
+    p.texto("Compactar al cerrar Docker", x, y + 12.0, 14.0, NORMAL, BLANCO, 0.0);
+    interruptor(p, t, Zona::Auto, v.cfg.compactar_auto, der - 40.0, y);
+    y += 32.0;
+    y = nota(p, "Solo si hay más de 3 GB por recuperar. No borra datos: encoge el archivo del disco.", GRIS, x, w, y) + 6.0;
+
+    if v.d.tarea == Some(false) {
+        y = nota(p, "Para compactar solo hace falta dar permiso de administrador una vez.", AMARILLO, x, w, y);
+        y = boton(p, t, Zona::Permiso, I_ENCENDER, "Dar permiso", true, x, w, y);
+    }
+    y = separador(p, x, der, y);
+    boton(p, t, Zona::Ocultar, I_OCULTAR, "Ocultar hasta abrir Docker de nuevo", true, x, w, y)
+}

@@ -1,13 +1,17 @@
 //! El notch: ventana nativa de Windows con transparencia por píxel (UpdateLayeredWindow), arriba en el centro.
-//! Cerrado muestra disco, RAM y CPU; al tocarlo se despliega hacia abajo con los detalles y ajustes.
+//! Aquí solo va la ventana: forma, animación, desplazamiento y clics. Lo que se dibuja está en `vistas`.
 //! Solo se redibuja cuando cambia algo (datos, ratón o animación).
 
 use crate::config::{self, Config, Estado};
-use crate::dibujo::{Fuentes, NEGRITA, NORMAL, Pintor, Rgba, notch};
-use crate::sistema::{self, BASE, gb};
+use crate::datos::{self, Accion, Datos};
+use crate::dibujo::{Fuentes, Pintor, notch};
+use crate::sistema;
+use crate::ui::*;
+use crate::vistas::{self, ALTO_FILA, ANCHO_FILA, Vista, dormido};
 use std::cell::RefCell;
-use std::sync::atomic::{AtomicIsize, Ordering};
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tiny_skia::{FillRule, Mask, Paint, Pixmap, Transform};
@@ -19,118 +23,37 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{TME_LEAVE, TRACKMOUSEEVENT
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 const FILETE: f32 = 14.0;
-const ALTO: f32 = 46.0;
-const ANILLO: f32 = 30.0;
-const ITEM: f32 = 76.0;
-const FILA: f32 = 3.0 * ITEM + 36.0;
-const ANCHO_CERRADA: f32 = FILA + 28.0;
 const ANCHO_ABIERTA: f32 = 340.0;
+const ANCHO_DORMIDA_ABIERTA: f32 = 300.0;
 const MARGEN: f32 = 20.0;
-
-const NEGRO: Rgba = [10, 10, 11, 255];
-const BLANCO: Rgba = [255, 255, 255, 255];
-const PISTA: Rgba = [58, 58, 60, 255];
-const NARANJA: Rgba = [255, 106, 44, 255];
-const VERDE: Rgba = [48, 209, 88, 255];
-const AMARILLO: Rgba = [255, 214, 10, 255];
-const ROJO: Rgba = [255, 69, 58, 255];
-const GRIS: Rgba = [152, 152, 157, 255];
-const APAGADO: Rgba = [90, 90, 94, 255];
-const BOTON: Rgba = [28, 28, 30, 255];
-const BOTON_ENCIMA: Rgba = [48, 48, 51, 255];
-const SEPARADOR: Rgba = [44, 44, 46, 255];
-
-// Material Icons (Google), variante redondeada.
-const I_DISCO: u32 = 0xe1db;
-const I_RAM: u32 = 0xe30d;
-const I_CPU: u32 = 0xe322;
-const I_AJUSTES: u32 = 0xe8b8;
-const I_OCULTAR: u32 = 0xe8f5;
-const I_CERRAR: u32 = 0xe5cd;
-const I_CACHE: u32 = 0xf0ff;
-const I_IMAGENES: u32 = 0xe16c;
-const I_COMPACTAR: u32 = 0xe94d;
-const I_AVISO: u32 = 0xe002;
-const I_PERMISO: u32 = 0xe8ac;
+/// Donde empieza el contenido bajo la fila y el selector de pestañas.
+const CUERPO: f32 = ALTO_FILA + 46.0;
 
 const WM_DATOS: u32 = WM_APP + 1;
 const RELOJ: usize = 1;
 static VENTANA: AtomicIsize = AtomicIsize::new(0);
 
-pub enum Accion {
-    LimpiarCache,
-    LimpiarImagenes,
-    CerrarYCompactar,
-    Permiso,
-}
-
-#[derive(Default, Clone)]
-struct Datos {
-    vhdx: Option<u64>,
-    usado: Option<u64>,
-    ram: u64,
-    ram_total: u64,
-    cpu: f32,
-    cache: Option<u64>,
-    imagenes: Option<u64>,
-    /// None mientras no se ha comprobado (no se muestra «Dar permiso» por un instante).
-    tarea: Option<bool>,
-    trabajando: Option<&'static str>,
-    cerrar: bool,
-}
-
-#[derive(Clone, Copy, PartialEq)]
-enum Zona {
-    Fila,
-    Cerrar,
-    Menos,
-    Mas,
-    Auto,
-    Permiso,
-    Cache,
-    Imagenes,
-    Compactar,
-    Ocultar,
-}
-
-#[derive(Clone, Copy)]
-struct Caja {
-    x: f32,
-    y: f32,
-    w: f32,
-    h: f32,
-}
-
-impl Caja {
-    fn tiene(&self, x: f32, y: f32) -> bool {
-        x >= self.x && x <= self.x + self.w && y >= self.y && y <= self.y + self.h
-    }
-}
-
-/// Lo que la tarjeta necesita para dibujarse.
-struct Vista<'a> {
-    d: &'a Datos,
-    cfg: &'a Config,
-    estado: &'a Estado,
-    pasado: bool,
-}
-
 struct App {
     datos: Arc<Mutex<Datos>>,
     tx: Sender<Accion>,
+    ver_contenedores: Arc<AtomicBool>,
     cfg: Config,
     estado: Estado,
     estado_leido: Instant,
     fuentes: Fuentes,
     escala: f32,
-    pantalla_w: i32,
+    pantalla: (i32, i32),
     abierto: bool,
+    pestana: Pestana,
+    expandidos: HashSet<String>,
+    desplazamiento: f32,
     ancho: f32,
     alto: f32,
+    apertura: f32,
     tick: Instant,
     animando: bool,
     encima: Option<Zona>,
-    zonas: Vec<(Caja, Zona)>,
+    zonas: Zonas,
     siguiendo: bool,
     tope_avisado: bool,
 }
@@ -139,26 +62,43 @@ thread_local! {
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
 }
 
+fn avisar_ventana() {
+    let h = VENTANA.load(Ordering::SeqCst);
+    if h != 0 {
+        unsafe { PostMessageW(h as HWND, WM_DATOS, 0, 0) };
+    }
+}
+
 pub fn correr() {
     unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
-    let datos = Arc::new(Mutex::new(Datos::default()));
+    let datos = Arc::new(Mutex::new(Datos { docker: true, ..Default::default() }));
+    let ver_contenedores = Arc::new(AtomicBool::new(false));
     let (tx, rx) = channel();
-    let d = datos.clone();
-    std::thread::spawn(move || trabajador(d, rx));
+    let (d, v) = (datos.clone(), ver_contenedores.clone());
+    std::thread::spawn(move || datos::trabajador(d, rx, v, avisar_ventana));
 
     let abierto = std::env::var_os("VIGIA_ABIERTO").is_some();
     let app = App {
         datos,
         tx,
+        ver_contenedores,
         cfg: config::leer("config.json"),
         estado: config::leer("estado.json"),
         estado_leido: Instant::now(),
         fuentes: Fuentes::cargar(),
         escala: 1.0,
-        pantalla_w: 1920,
+        pantalla: (1920, 1080),
         abierto,
-        ancho: ANCHO_CERRADA,
-        alto: ALTO,
+        pestana: match std::env::var("VIGIA_PESTANA").as_deref() {
+            Ok("contenedores") => Pestana::Contenedores,
+            Ok("ajustes") => Pestana::Ajustes,
+            _ => Pestana::Resumen,
+        },
+        expandidos: std::env::var("VIGIA_GRUPOS").map(|g| g.split(',').map(str::to_string).collect()).unwrap_or_default(),
+        desplazamiento: 0.0,
+        ancho: ANCHO_FILA + 28.0,
+        alto: ALTO_FILA,
+        apertura: 0.0,
         tick: Instant::now(),
         animando: false,
         encima: None,
@@ -216,9 +156,9 @@ fn con_app<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
 }
 
 fn medir_pantalla() {
-    let (w, dpi) = unsafe { (GetSystemMetrics(SM_CXSCREEN), GetDpiForSystem()) };
+    let (w, h, dpi) = unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN), GetDpiForSystem()) };
     con_app(|a| {
-        a.pantalla_w = w;
+        a.pantalla = (w, h);
         a.escala = dpi as f32 / 96.0;
     });
 }
@@ -239,18 +179,23 @@ unsafe extern "system" fn procedimiento(hwnd: HWND, msg: u32, wp: WPARAM, lp: LP
             let (x, y) = punto(lp);
             con_app(|a| {
                 if !a.siguiendo {
-                    let mut t = TRACKMOUSEEVENT {
-                        cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
-                        dwFlags: TME_LEAVE,
-                        hwndTrack: hwnd,
-                        dwHoverTime: 0,
-                    };
+                    let mut t = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
                     unsafe { TrackMouseEvent(&mut t) };
                     a.siguiendo = true;
                 }
                 let z = a.zona(x / a.escala, y / a.escala);
                 if z != a.encima {
                     a.encima = z;
+                    a.pintar(hwnd);
+                }
+            });
+            0
+        }
+        WM_MOUSEWHEEL => {
+            let pasos = ((wp >> 16) & 0xffff) as i16 as f32 / 120.0;
+            con_app(|a| {
+                if a.abierto {
+                    a.desplazamiento -= pasos * 48.0;
                     a.pintar(hwnd);
                 }
             });
@@ -294,9 +239,21 @@ unsafe extern "system" fn procedimiento(hwnd: HWND, msg: u32, wp: WPARAM, lp: LP
     }
 }
 
+/// El contenido de la tarjeta según el estado de Docker y la pestaña.
+fn cuerpo(p: &mut Pintor, t: &mut Toque, v: &Vista, pestana: Pestana, x: f32, w: f32, y: f32) -> f32 {
+    if !v.d.docker {
+        return dormido::dibujar(p, t, v, x, w, y);
+    }
+    match pestana {
+        Pestana::Resumen => vistas::resumen::dibujar(p, t, v, x, w, y),
+        Pestana::Contenedores => vistas::contenedores::dibujar(p, t, v, x, w, y),
+        Pestana::Ajustes => vistas::ajustes::dibujar(p, t, v, x, w, y),
+    }
+}
+
 impl App {
     fn zona(&self, x: f32, y: f32) -> Option<Zona> {
-        // Las de la tarjeta van después: tienen prioridad sobre la fila.
+        // Las últimas en agregarse están encima.
         self.zonas.iter().rev().find(|(c, _)| c.tiene(x, y)).map(|(_, z)| *z)
     }
 
@@ -305,12 +262,37 @@ impl App {
     }
 
     fn tocar(&mut self, z: Zona, hwnd: HWND) {
+        let d = self.datos.lock().map(|d| d.clone()).unwrap_or_default();
+        let lista = d.contenedores.clone().unwrap_or_default();
+        let grupos = datos::grupos(&lista);
+        let ids_grupo = |gi: usize| -> Vec<String> {
+            grupos.get(gi).map(|(_, v)| v.iter().map(|&i| lista[i].id.clone()).collect()).unwrap_or_default()
+        };
+        let id = |i: usize| -> Vec<String> { lista.get(i).map(|c| vec![c.id.clone()]).unwrap_or_default() };
         let enviar = |a: Accion| {
             let _ = self.tx.send(a);
         };
         match z {
-            Zona::Fila => self.abierto = !self.abierto,
-            Zona::Cerrar => self.abierto = false,
+            Zona::Fila => {
+                self.abierto = !self.abierto;
+                self.desplazamiento = 0.0;
+            }
+            Zona::Pestana(p) => {
+                self.pestana = p;
+                self.desplazamiento = 0.0;
+            }
+            Zona::Grupo(gi) => {
+                if let Some((n, _)) = grupos.get(gi)
+                    && !self.expandidos.remove(n)
+                {
+                    self.expandidos.insert(n.clone());
+                }
+            }
+            Zona::GrupoIniciar(gi) => enviar(Accion::Contenedores(ids_grupo(gi), "start")),
+            Zona::GrupoDetener(gi) => enviar(Accion::Contenedores(ids_grupo(gi), "stop")),
+            Zona::Iniciar(i) => enviar(Accion::Contenedores(id(i), "start")),
+            Zona::Detener(i) => enviar(Accion::Contenedores(id(i), "stop")),
+            Zona::Reiniciar(i) => enviar(Accion::Contenedores(id(i), "restart")),
             Zona::Menos => {
                 self.cfg.tope_gb = (self.cfg.tope_gb - 5.0).max(5.0);
                 self.guardar_cfg();
@@ -327,53 +309,72 @@ impl App {
             Zona::Cache => enviar(Accion::LimpiarCache),
             Zona::Imagenes => enviar(Accion::LimpiarImagenes),
             Zona::Compactar => enviar(Accion::CerrarYCompactar),
+            Zona::Encender => enviar(Accion::Encender),
             Zona::Ocultar => std::process::exit(10),
         }
         self.pintar(hwnd);
     }
 
     fn pintar(&mut self, hwnd: HWND) {
-        let d = self.datos.lock().map(|d| d.clone()).unwrap_or_default();
-        if d.cerrar {
-            unsafe { PostMessageW(hwnd, WM_CLOSE, 0, 0) };
-            return;
+        let mut d = self.datos.lock().map(|d| d.clone()).unwrap_or_default();
+        // VIGIA_DORMIDO: ver el modo de Docker apagado sin apagarlo.
+        if std::env::var_os("VIGIA_DORMIDO").is_some() {
+            d.docker = false;
         }
-        if self.estado_leido.elapsed() > Duration::from_secs(5) {
+        if self.estado_leido.elapsed() > Duration::from_secs(3) {
             self.estado = config::leer("estado.json");
             self.estado_leido = Instant::now();
         }
         let tope = (self.cfg.tope_gb * sistema::GB) as u64;
-        let pasado = d.vhdx.is_some_and(|v| v > tope);
+        let pasado = d.docker && d.vhdx.is_some_and(|v| v > tope);
         // Al pasarse del tope se abre sola una vez para avisar.
         if pasado && !self.tope_avisado {
             self.tope_avisado = true;
             self.abierto = true;
+            self.pestana = Pestana::Resumen;
+        }
+        // La lista de contenedores solo se pide mientras se ve.
+        let ver = self.abierto && d.docker && self.pestana == Pestana::Contenedores;
+        if ver && !self.ver_contenedores.swap(true, Ordering::Relaxed) {
+            let _ = self.tx.send(Accion::Refrescar);
+        }
+        if !ver {
+            self.ver_contenedores.store(false, Ordering::Relaxed);
         }
 
-        // Altura de la tarjeta: se mide dibujando sin lienzo.
-        let vista = Vista { d: &d, cfg: &self.cfg, estado: &self.estado, pasado };
-        let ancho_contenido = ANCHO_ABIERTA - 2.0 * MARGEN;
-        let alto_abierta = {
-            let mut p = Pintor { lienzo: None, mascara: None, fuentes: &mut self.fuentes, escala: 1.0, alfa: 1.0 };
-            tarjeta(&mut p, &vista, &mut vec![], None, 0.0, ancho_contenido, ALTO + 2.0) + 16.0
+        let vista = Vista { d: &d, cfg: &self.cfg, estado: &self.estado, pasado, expandidos: &self.expandidos };
+        let (cerrada, ancho_abierta, inicio_cuerpo) = if d.docker {
+            ((ANCHO_FILA + 28.0, ALTO_FILA), ANCHO_ABIERTA, CUERPO)
+        } else {
+            ((dormido::ANCHO, dormido::ALTO), ANCHO_DORMIDA_ABIERTA, dormido::ALTO + 8.0)
         };
+        let ancho_contenido = ancho_abierta - 2.0 * MARGEN;
+
+        // Alto del contenido: se mide dibujando sin lienzo. Si no cabe en la pantalla, se desplaza con la rueda.
+        let contenido = {
+            let mut p = Pintor { lienzo: None, mascara: None, fuentes: &mut self.fuentes, escala: 1.0, alfa: 1.0 };
+            let mut t = Toque { zonas: &mut vec![], encima: None };
+            cuerpo(&mut p, &mut t, &vista, self.pestana, 0.0, ancho_contenido, inicio_cuerpo) + 16.0
+        };
+        let maximo = (self.pantalla.1 as f32 / self.escala * 0.8).max(300.0);
+        let alto_abierta = contenido.min(maximo);
+        self.desplazamiento = self.desplazamiento.clamp(0.0, (contenido - alto_abierta).max(0.0));
 
         // Animación suave (ease-out exponencial, independiente de los cuadros por segundo).
-        let (meta_w, meta_h) = if self.abierto { (ANCHO_ABIERTA, alto_abierta) } else { (ANCHO_CERRADA, ALTO) };
+        let (meta_w, meta_h, meta_a) = if self.abierto { (ancho_abierta, alto_abierta, 1.0) } else { (cerrada.0, cerrada.1, 0.0) };
         let dt = self.tick.elapsed().as_secs_f32().min(0.05);
         self.tick = Instant::now();
-        let k = if self.animando { 1.0 - (-dt / 0.065).exp() } else { 0.0 };
-        let lejos = (meta_w - self.ancho).abs() > 0.4 || (meta_h - self.alto).abs() > 0.4;
+        let lejos = (meta_w - self.ancho).abs() > 0.4 || (meta_h - self.alto).abs() > 0.4 || (meta_a - self.apertura).abs() > 0.01;
         if lejos && !self.animando {
-            // Arranca la animación: el primer paso lo da el reloj.
             self.animando = true;
             unsafe { SetTimer(hwnd, RELOJ, 15, None) };
         } else if lejos {
+            let k = 1.0 - (-dt / 0.065).exp();
             self.ancho += (meta_w - self.ancho) * k;
             self.alto += (meta_h - self.alto) * k;
+            self.apertura += (meta_a - self.apertura) * k;
         } else {
-            self.ancho = meta_w;
-            self.alto = meta_h;
+            (self.ancho, self.alto, self.apertura) = (meta_w, meta_h, meta_a);
             if self.animando {
                 self.animando = false;
                 unsafe { KillTimer(hwnd, RELOJ) };
@@ -381,11 +382,10 @@ impl App {
         }
 
         let e = self.escala;
-        let ancho_ventana = self.ancho + 2.0 * FILETE;
-        let pw = (ancho_ventana * e).ceil() as u32;
+        let pw = ((self.ancho + 2.0 * FILETE) * e).ceil() as u32;
         let ph = (self.alto * e).ceil() as u32 + 1;
         let (Some(mut lienzo), Some(mut mascara)) = (Pixmap::new(pw, ph), Mask::new(pw, ph)) else { return };
-        let forma = notch(FILETE, self.ancho, self.alto, 24.0);
+        let forma = notch(FILETE, self.ancho, self.alto, if d.docker { 24.0 } else { 16.0 });
         let mut negro = Paint::default();
         negro.anti_alias = true;
         negro.set_color_rgba8(NEGRO[0], NEGRO[1], NEGRO[2], NEGRO[3]);
@@ -393,21 +393,35 @@ impl App {
         mascara.fill_path(&forma, FillRule::Winding, true, Transform::from_scale(e, e));
 
         let x0 = FILETE;
-        let mut zonas = vec![(Caja { x: x0, y: 0.0, w: self.ancho, h: ALTO }, Zona::Fila)];
+        let mut zonas: Zonas = vec![(Caja { x: x0, y: 0.0, w: self.ancho, h: cerrada.1 }, Zona::Fila)];
         {
             let mut p = Pintor { lienzo: Some(&mut lienzo), mascara: Some(&mascara), fuentes: &mut self.fuentes, escala: e, alfa: 1.0 };
-            fila(&mut p, &d, &self.cfg, pasado, x0 + (self.ancho - FILA) / 2.0, self.encima == Some(Zona::Fila) || self.abierto);
-            // El contenido aparece cuando la tarjeta ya está casi abierta.
-            let apertura = ((self.ancho - ANCHO_CERRADA) / (ANCHO_ABIERTA - ANCHO_CERRADA)).clamp(0.0, 1.0);
-            let alfa = ((apertura - 0.45) / 0.55).clamp(0.0, 1.0);
+            // El contenido aparece cuando ya está casi abierta.
+            let alfa = ((self.apertura - 0.4) / 0.6).clamp(0.0, 1.0);
             if alfa > 0.0 {
                 p.alfa = alfa * alfa;
                 let x = x0 + (self.ancho - ancho_contenido) / 2.0;
-                let mut zt = vec![];
-                tarjeta(&mut p, &vista, &mut zt, self.encima, x, ancho_contenido, ALTO + 2.0);
-                if alfa > 0.9 {
-                    zonas.extend(zt);
+                let mut zc = vec![];
+                cuerpo(&mut p, &mut Toque { zonas: &mut zc, encima: self.encima }, &vista, self.pestana, x, ancho_contenido, inicio_cuerpo - self.desplazamiento);
+                // Lo que se desplaza pasa por debajo de la cabecera.
+                p.alfa = 1.0;
+                p.rect(0.0, 0.0, self.ancho + 2.0 * FILETE, inicio_cuerpo - 4.0, 0.0, NEGRO);
+                p.alfa = alfa * alfa;
+                let mut zs = vec![];
+                if d.docker {
+                    segmentos(&mut p, &mut Toque { zonas: &mut zs, encima: self.encima }, self.pestana, x, ancho_contenido, ALTO_FILA + 2.0);
                 }
+                if alfa > 0.9 {
+                    let (arriba, abajo) = (inicio_cuerpo - 4.0, self.alto);
+                    zonas.extend(zc.into_iter().filter(|(c, _)| c.y >= arriba && c.y + c.h <= abajo));
+                    zonas.extend(zs);
+                }
+            }
+            p.alfa = 1.0;
+            if d.docker {
+                vistas::fila(&mut p, &vista, x0 + (self.ancho - ANCHO_FILA) / 2.0, self.encima == Some(Zona::Fila) || self.abierto);
+            } else {
+                dormido::fila(&mut p, &vista, x0 + self.ancho / 2.0);
             }
         }
         self.zonas = zonas;
@@ -416,151 +430,8 @@ impl App {
             let n = format!("{}x{}.rgba", lienzo.width(), lienzo.height());
             let _ = std::fs::write(std::path::Path::new(&c).join(n), lienzo.data());
         }
-        presentar(hwnd, &lienzo, self.pantalla_w);
+        presentar(hwnd, &lienzo, self.pantalla.0);
     }
-}
-
-/// La fila de arriba: tres anillos con su porcentaje y el engrane.
-fn fila(p: &mut Pintor, d: &Datos, cfg: &Config, pasado: bool, inicio: f32, engrane_activo: bool) {
-    let tope = cfg.tope_gb * sistema::GB;
-    let frac_disco = d.vhdx.map(|v| (v as f64 / tope) as f32);
-    let frac_ram = (d.ram_total > 0).then(|| d.ram as f32 / d.ram_total as f32);
-    let indicadores = [
-        (I_DISCO, frac_disco, if pasado { ROJO } else { NARANJA }),
-        (I_RAM, frac_ram, VERDE),
-        (I_CPU, Some(d.cpu / 100.0), AMARILLO),
-    ];
-    let medio = ALTO / 2.0;
-    for (i, (icono, frac, color)) in indicadores.into_iter().enumerate() {
-        let cx = inicio + i as f32 * ITEM + ANILLO / 2.0;
-        p.anillo(cx, medio, ANILLO / 2.0 - 1.5, 3.0, frac.unwrap_or(0.0), PISTA, color);
-        p.icono(icono, cx, medio, 16.0, BLANCO);
-        let texto = frac.map_or("—".to_string(), |f| format!("{:.0}%", f * 100.0));
-        p.texto(&texto, cx + ANILLO / 2.0 + 7.0, medio, 14.0, NORMAL, if color == ROJO { ROJO } else { BLANCO }, 0.0);
-    }
-    p.icono(I_AJUSTES, inicio + FILA - 14.0, medio, 22.0, if engrane_activo { BLANCO } else { GRIS });
-}
-
-/// La tarjeta desplegada. Devuelve dónde termina (para medir su altura).
-fn tarjeta(p: &mut Pintor, v: &Vista, z: &mut Vec<(Caja, Zona)>, enc: Option<Zona>, x: f32, w: f32, mut y: f32) -> f32 {
-    let der = x + w;
-    let d = v.d;
-
-    let tw = p.texto("Docker", x, y + 16.0, 17.0, NEGRITA, BLANCO, 0.0);
-    p.circulo(x + tw + 10.0, y + 17.0, 4.0, VERDE);
-    boton_icono(p, z, enc, Zona::Cerrar, I_CERRAR, der - 12.0, y + 16.0);
-    y += 40.0;
-
-    if v.pasado {
-        let t = format!("Pasaste el tope de {:.0} GB. Borra caché o imágenes para seguir trabajando.", v.cfg.tope_gb);
-        y = aviso(p, x, w, y, ROJO, &t) + 10.0;
-    }
-    if let Some(a) = &v.estado.aviso {
-        y = aviso(p, x, w, y, AMARILLO, a) + 10.0;
-    }
-
-    let disco = d.vhdx.map_or("—".into(), |b| format!("{} de {:.0} GB", gb(b), v.cfg.tope_gb));
-    fila_dato(p, x, der, y, I_DISCO, "Disco", &disco, if v.pasado { ROJO } else { NARANJA });
-    y += 28.0;
-    let detalle = match (d.usado, d.vhdx) {
-        (Some(u), Some(b)) => format!("Dentro hay {} · al cerrar se recuperan {}", gb(u), gb(b.saturating_sub(u + BASE))),
-        _ => "Midiendo lo que hay dentro…".into(),
-    };
-    p.texto(&detalle, x, y + 7.0, 12.0, NORMAL, GRIS, 0.0);
-    y += 24.0;
-    fila_dato(p, x, der, y, I_RAM, "RAM", &format!("{} de {}", gb(d.ram), gb(d.ram_total)), VERDE);
-    y += 32.0;
-    fila_dato(p, x, der, y, I_CPU, "CPU", &format!("{:.0} %", d.cpu), AMARILLO);
-    y += 30.0;
-
-    p.linea(x, y + 6.0, der, y + 6.0, 1.0, SEPARADOR);
-    y += 16.0;
-
-    p.texto("Tope del disco", x, y + 14.0, 14.0, NORMAL, BLANCO, 0.0);
-    mini_boton(p, z, enc, Zona::Mas, "+", der - 30.0, y + 2.0);
-    p.texto(&format!("{:.0} GB", v.cfg.tope_gb), der - 38.0, y + 14.0, 14.0, NEGRITA, BLANCO, 1.0);
-    mini_boton(p, z, enc, Zona::Menos, "−", der - 38.0 - 52.0 - 30.0, y + 2.0);
-    y += 38.0;
-
-    p.texto("Compactar al cerrar Docker", x, y + 12.0, 14.0, NORMAL, BLANCO, 0.0);
-    let (sx, sy) = (der - 40.0, y);
-    p.rect(sx, sy, 40.0, 24.0, 12.0, if v.cfg.compactar_auto { VERDE } else { PISTA });
-    p.circulo(if v.cfg.compactar_auto { sx + 28.0 } else { sx + 12.0 }, sy + 12.0, 10.0, BLANCO);
-    z.push((Caja { x: sx, y: sy, w: 40.0, h: 24.0 }, Zona::Auto));
-    y += 34.0;
-
-    if d.tarea == Some(false) {
-        for l in p.fuentes.envolver(NORMAL, 12.0, "Para compactar solo hace falta dar permiso de administrador una vez.", w) {
-            p.texto(&l, x, y + 7.0, 12.0, NORMAL, GRIS, 0.0);
-            y += 17.0;
-        }
-        y += 6.0;
-        y = boton(p, z, enc, Zona::Permiso, I_PERMISO, "Dar permiso", true, x, w, y);
-    }
-
-    p.linea(x, y + 6.0, der, y + 6.0, 1.0, SEPARADOR);
-    y += 18.0;
-
-    let libre = d.trabajando.is_none();
-    let (cache, imagenes) = (d.cache.unwrap_or(0), d.imagenes.unwrap_or(0));
-    y = boton(p, z, enc, Zona::Cache, I_CACHE, &format!("Borrar caché de compilación · {}", gb(cache)), libre && cache > 0, x, w, y);
-    y = boton(p, z, enc, Zona::Imagenes, I_IMAGENES, &format!("Borrar imágenes sin uso · {}", gb(imagenes)), libre && imagenes > 0, x, w, y);
-    y = boton(p, z, enc, Zona::Compactar, I_COMPACTAR, "Cerrar Docker y compactar", libre && d.tarea != Some(false), x, w, y);
-
-    if let Some(t) = d.trabajando {
-        p.texto(&format!("{t}…"), x, y + 6.0, 12.0, NORMAL, AMARILLO, 0.0);
-        y += 20.0;
-    }
-    if let Some(u) = &v.estado.ultima {
-        let t = format!("Última compactación {}: {} → {}", sistema::hace(u.cuando), gb(u.antes), gb(u.despues));
-        p.texto(&t, x, y + 6.0, 12.0, NORMAL, GRIS, 0.0);
-        y += 22.0;
-    }
-    boton(p, z, enc, Zona::Ocultar, I_OCULTAR, "Ocultar hasta abrir Docker de nuevo", true, x, w, y)
-}
-
-fn fila_dato(p: &mut Pintor, x: f32, der: f32, y: f32, icono: u32, titulo: &str, valor: &str, color: Rgba) {
-    p.icono(icono, x + 10.0, y + 11.0, 20.0, color);
-    p.texto(titulo, x + 30.0, y + 11.0, 14.0, NORMAL, GRIS, 0.0);
-    p.texto(valor, der, y + 11.0, 14.0, NEGRITA, BLANCO, 1.0);
-}
-
-fn aviso(p: &mut Pintor, x: f32, w: f32, y: f32, color: Rgba, texto: &str) -> f32 {
-    let lineas = p.fuentes.envolver(NORMAL, 13.0, texto, w - 46.0);
-    let alto = (lineas.len() as f32 * 18.0 + 18.0).max(42.0);
-    p.rect(x, y, w, alto, 12.0, [color[0], color[1], color[2], 46]);
-    p.icono(I_AVISO, x + 19.0, y + 20.0, 18.0, color);
-    for (i, l) in lineas.iter().enumerate() {
-        p.texto(l, x + 36.0, y + 18.0 + i as f32 * 18.0, 13.0, NORMAL, BLANCO, 0.0);
-    }
-    y + alto
-}
-
-#[allow(clippy::too_many_arguments)]
-fn boton(p: &mut Pintor, z: &mut Vec<(Caja, Zona)>, enc: Option<Zona>, zona: Zona, icono: u32, texto: &str, activo: bool, x: f32, w: f32, y: f32) -> f32 {
-    let fondo = if activo && enc == Some(zona) { BOTON_ENCIMA } else { BOTON };
-    let tinta = if activo { BLANCO } else { APAGADO };
-    p.rect(x, y, w, 38.0, 12.0, fondo);
-    p.icono(icono, x + 20.0, y + 19.0, 19.0, tinta);
-    p.texto(texto, x + 40.0, y + 19.0, 13.5, NORMAL, tinta, 0.0);
-    if activo {
-        z.push((Caja { x, y, w, h: 38.0 }, zona));
-    }
-    y + 46.0
-}
-
-fn mini_boton(p: &mut Pintor, z: &mut Vec<(Caja, Zona)>, enc: Option<Zona>, zona: Zona, texto: &str, x: f32, y: f32) {
-    p.rect(x, y, 30.0, 24.0, 8.0, if enc == Some(zona) { BOTON_ENCIMA } else { BOTON });
-    p.texto(texto, x + 15.0, y + 12.0, 15.0, NEGRITA, BLANCO, 0.5);
-    z.push((Caja { x, y, w: 30.0, h: 24.0 }, zona));
-}
-
-fn boton_icono(p: &mut Pintor, z: &mut Vec<(Caja, Zona)>, enc: Option<Zona>, zona: Zona, icono: u32, cx: f32, cy: f32) {
-    if enc == Some(zona) {
-        p.circulo(cx, cy, 14.0, BOTON_ENCIMA);
-    }
-    p.icono(icono, cx, cy, 18.0, GRIS);
-    z.push((Caja { x: cx - 14.0, y: cy - 14.0, w: 28.0, h: 28.0 }, zona));
 }
 
 /// Pasa el lienzo a la ventana con su transparencia (centrada arriba).
@@ -598,97 +469,5 @@ fn presentar(hwnd: HWND, lienzo: &Pixmap, pantalla_w: i32) {
         }
         DeleteDC(mem);
         ReleaseDC(std::ptr::null_mut(), pantalla);
-    }
-}
-
-fn avisar_ventana() {
-    let h = VENTANA.load(Ordering::SeqCst);
-    if h != 0 {
-        unsafe { PostMessageW(h as HWND, WM_DATOS, 0, 0) };
-    }
-}
-
-/// Mide en segundo plano: CPU y RAM cada 3 s (baratas), el disco por dentro cada 10 min (corre un contenedor).
-fn trabajador(datos: Arc<Mutex<Datos>>, rx: Receiver<Accion>) {
-    use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
-    let mut sys = System::new();
-    let nucleos = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1) as f32;
-    let mut ultima_medida: Option<Instant> = None;
-    let mut ultima_tarea: Option<Instant> = None;
-    let mut ausente = 0;
-    let cambiar = |f: &dyn Fn(&mut Datos)| {
-        if let Ok(mut d) = datos.lock() {
-            f(&mut d);
-        }
-        avisar_ventana();
-    };
-    loop {
-        let accion = rx.recv_timeout(Duration::from_secs(3)).ok();
-        sys.refresh_memory();
-        sys.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing().with_cpu().with_memory());
-        let (mut ram, mut cpu, mut docker) = (0u64, 0f32, false);
-        for pr in sys.processes().values() {
-            let n = pr.name().to_string_lossy();
-            if n.to_ascii_lowercase().starts_with("vmmem") {
-                ram += pr.memory();
-                cpu += pr.cpu_usage();
-            }
-            docker |= sistema::es_docker(&n);
-        }
-        ausente = if docker { 0 } else { ausente + 1 };
-        let total = sys.total_memory();
-        let vhdx = sistema::tam_vhdx();
-        cambiar(&|d| {
-            d.ram = ram;
-            d.ram_total = total;
-            d.cpu = (cpu / nucleos).clamp(0.0, 100.0);
-            d.vhdx = vhdx;
-            d.cerrar = ausente >= 2 && std::env::var_os("VIGIA_PRUEBA").is_none();
-        });
-        if ultima_tarea.is_none_or(|t| t.elapsed() > Duration::from_secs(60)) {
-            let t = sistema::tarea_instalada();
-            cambiar(&|d| d.tarea = Some(t));
-            ultima_tarea = Some(Instant::now());
-        }
-
-        if let Some(a) = accion {
-            let (texto, args): (&'static str, &[&str]) = match a {
-                Accion::LimpiarCache => ("Borrando la caché de compilación", &["builder", "prune", "-a", "-f"]),
-                Accion::LimpiarImagenes => ("Borrando imágenes sin uso", &["image", "prune", "-a", "-f"]),
-                Accion::CerrarYCompactar => {
-                    config::cambiar_estado(|e| e.forzar = true);
-                    ("Cerrando Docker", &["desktop", "stop"])
-                }
-                Accion::Permiso => {
-                    sistema::como_admin("--instalar");
-                    ultima_tarea = Some(Instant::now() - Duration::from_secs(50));
-                    continue;
-                }
-            };
-            cambiar(&|d| d.trabajando = Some(texto));
-            sistema::oculto("docker", args);
-            cambiar(&|d| d.trabajando = None);
-            ultima_medida = None;
-        }
-        if ultima_medida.is_none_or(|t| t.elapsed() > Duration::from_secs(600)) && sistema::motor_listo() {
-            cambiar(&|d| d.trabajando = Some("Midiendo el disco"));
-            let usado = sistema::recortar();
-            let (cache, imagenes) = sistema::recuperable_docker();
-            cambiar(&|d| {
-                d.trabajando = None;
-                if usado.is_some() {
-                    d.usado = usado;
-                }
-                d.cache = cache;
-                d.imagenes = imagenes;
-            });
-            if let Some(u) = usado {
-                config::cambiar_estado(|e| {
-                    e.usado = Some(u);
-                    e.usado_cuando = config::ahora();
-                });
-            }
-            ultima_medida = Some(Instant::now());
-        }
     }
 }

@@ -52,8 +52,7 @@ fn registro(texto: &str) {
 
 pub fn compactar() {
     registro(&format!("inicio; disco {}", sistema::ruta_vhdx().display()));
-    let mut sys = sysinfo::System::new();
-    if sistema::docker_activo(&mut sys) {
+    if sistema::docker_activo() {
         registro("Docker sigue abierto: no se compacta");
         return;
     }

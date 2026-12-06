@@ -15,32 +15,33 @@ enum Resultado {
 }
 
 pub fn correr() {
-    let mut sys = sysinfo::System::new();
     let mut panel: Option<Child> = None;
-    // «Ocultar» en la barra: no se vuelve a abrir hasta la próxima vez que se abra Docker.
+    // «Ocultar»: no se vuelve a mostrar hasta la próxima vez que se abra Docker.
     let mut oculto_por_usuario = false;
-    let mut antes = false;
+    let mut antes = sistema::docker_activo();
     // Docker se cerró: cuándo intentar compactar.
     let mut compactar_en: Option<Instant> = None;
     loop {
-        let activo = sistema::docker_activo(&mut sys);
-        if activo {
-            compactar_en = None;
-            let estado_panel = panel.as_mut().map(|c| c.try_wait());
-            match estado_panel {
-                Some(Ok(None)) => {}
-                Some(Ok(Some(s))) if s.code() == Some(10) => {
-                    oculto_por_usuario = true;
-                    panel = None;
-                }
-                _ => {
-                    if !oculto_por_usuario {
-                        panel = Command::new(sistema::exe()).arg("--panel").spawn().ok();
-                    }
+        let activo = sistema::docker_activo();
+        if activo && !antes {
+            oculto_por_usuario = false;
+        }
+        // El notch está siempre: dormido con Docker apagado, con los indicadores cuando está abierto.
+        match panel.as_mut().map(|c| c.try_wait()) {
+            Some(Ok(None)) => {}
+            Some(Ok(Some(s))) if s.code() == Some(10) => {
+                oculto_por_usuario = true;
+                panel = None;
+            }
+            _ => {
+                if !oculto_por_usuario {
+                    panel = Command::new(sistema::exe()).arg("--panel").spawn().ok();
                 }
             }
+        }
+        if activo {
+            compactar_en = None;
         } else {
-            oculto_por_usuario = false;
             if antes {
                 // Se cerró: esperar a que Docker suelte el disco.
                 compactar_en = Some(Instant::now() + Duration::from_secs(15));

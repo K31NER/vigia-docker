@@ -3,7 +3,6 @@
 use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Command, Output};
-use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
 
 pub const GB: f64 = 1024.0 * 1024.0 * 1024.0;
 pub const TAREA: &str = r"VigiaDocker\Compactar";
@@ -41,10 +40,66 @@ pub fn es_docker(nombre: &str) -> bool {
     nombre.eq_ignore_ascii_case("Docker Desktop.exe") || nombre.eq_ignore_ascii_case("com.docker.backend.exe")
 }
 
-/// ¿Está abierto Docker Desktop? (barato: solo nombres de procesos).
-pub fn docker_activo(sys: &mut System) -> bool {
-    sys.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing());
-    sys.processes().values().any(|p| es_docker(&p.name().to_string_lossy()))
+pub struct Proceso {
+    pub nombre: String,
+    /// Memoria en uso (working set), en bytes.
+    pub memoria: u64,
+    /// Tiempo de CPU acumulado (usuario + núcleo), en unidades de 100 ns.
+    pub tiempo: u64,
+}
+
+/// Todos los procesos con su memoria y tiempo de CPU, como el Administrador de tareas: también ve
+/// `vmmemWSL` (la máquina de WSL), que no deja abrirse para leerla.
+pub fn procesos() -> Vec<Proceso> {
+    use windows_sys::Wdk::System::SystemInformation::{NtQuerySystemInformation, SystemProcessInformation};
+    use windows_sys::Win32::System::WindowsProgramming::SYSTEM_PROCESS_INFORMATION;
+    let mut tam: u32 = 512 * 1024;
+    loop {
+        // u64 para que la memoria quede alineada.
+        let mut buf = vec![0u64; tam as usize / 8];
+        let mut necesario = 0u32;
+        let st = unsafe { NtQuerySystemInformation(SystemProcessInformation, buf.as_mut_ptr().cast(), tam, &mut necesario) };
+        if st == 0xC000_0004_u32 as i32 {
+            tam = necesario.max(tam) + 64 * 1024;
+            continue;
+        }
+        if st != 0 {
+            return vec![];
+        }
+        let base = buf.as_ptr() as *const u8;
+        let mut lista = vec![];
+        let mut desplazamiento = 0usize;
+        loop {
+            let info = unsafe { &*(base.add(desplazamiento) as *const SYSTEM_PROCESS_INFORMATION) };
+            let nombre = if info.ImageName.Buffer.is_null() {
+                String::new()
+            } else {
+                String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(info.ImageName.Buffer, info.ImageName.Length as usize / 2) })
+            };
+            // En Reserved1 (desde el byte 8 de la estructura): UserTime en 32..40 y KernelTime en 40..48.
+            let r = &info.Reserved1;
+            let tiempo = u64::from_le_bytes(r[32..40].try_into().unwrap_or_default())
+                + u64::from_le_bytes(r[40..48].try_into().unwrap_or_default());
+            lista.push(Proceso { nombre, memoria: info.WorkingSetSize as u64, tiempo });
+            if info.NextEntryOffset == 0 {
+                break;
+            }
+            desplazamiento += info.NextEntryOffset as usize;
+        }
+        return lista;
+    }
+}
+
+pub fn memoria_total() -> u64 {
+    use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    let mut m: MEMORYSTATUSEX = unsafe { std::mem::zeroed() };
+    m.dwLength = size_of::<MEMORYSTATUSEX>() as u32;
+    if unsafe { GlobalMemoryStatusEx(&mut m) } != 0 { m.ullTotalPhys } else { 0 }
+}
+
+/// ¿Está abierto Docker Desktop?
+pub fn docker_activo() -> bool {
+    procesos().iter().any(|p| es_docker(&p.nombre))
 }
 
 pub fn motor_listo() -> bool {
