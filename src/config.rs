@@ -1,0 +1,76 @@
+//! Ajustes y estado compartido entre el vigilante, la barra y la compactación (en %APPDATA%\VigiaDocker).
+
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(default)]
+pub struct Config {
+    /// Tope del disco de Docker, en GB.
+    pub tope_gb: f64,
+    /// Compactar solo al cerrar Docker si hay espacio que recuperar.
+    pub compactar_auto: bool,
+    /// Altura de la barra en la pantalla (puntos).
+    pub y: Option<f32>,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self { tope_gb: 15.0, compactar_auto: true, y: None }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Default)]
+#[serde(default)]
+pub struct Estado {
+    /// Lo que de verdad hay dentro del disco (medido tras el fstrim), en bytes.
+    pub usado: Option<u64>,
+    pub usado_cuando: u64,
+    /// Compactar al cerrar Docker aunque no se pase del mínimo («Cerrar Docker y compactar»).
+    pub forzar: bool,
+    pub compactando: bool,
+    pub ultima: Option<Compactacion>,
+    pub aviso: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+pub struct Compactacion {
+    pub cuando: u64,
+    pub antes: u64,
+    pub despues: u64,
+}
+
+pub fn carpeta() -> PathBuf {
+    let c = PathBuf::from(std::env::var("APPDATA").unwrap_or_else(|_| ".".into())).join("VigiaDocker");
+    let _ = std::fs::create_dir_all(&c);
+    c
+}
+
+pub fn leer<T: DeserializeOwned + Default>(nombre: &str) -> T {
+    std::fs::read_to_string(carpeta().join(nombre))
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default()
+}
+
+pub fn guardar<T: Serialize>(nombre: &str, valor: &T) {
+    let ruta = carpeta().join(nombre);
+    let tmp = ruta.with_extension("tmp");
+    if let Ok(t) = serde_json::to_string_pretty(valor)
+        && std::fs::write(&tmp, t).is_ok()
+    {
+        let _ = std::fs::rename(&tmp, &ruta);
+    }
+}
+
+/// Cambia el estado leyendo lo último guardado (lo escriben varios procesos).
+pub fn cambiar_estado(f: impl FnOnce(&mut Estado)) {
+    let mut e: Estado = leer("estado.json");
+    f(&mut e);
+    guardar("estado.json", &e);
+}
+
+pub fn ahora() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
