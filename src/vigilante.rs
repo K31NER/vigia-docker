@@ -21,9 +21,12 @@ pub fn correr() {
     let mut antes = sistema::docker_activo();
     // Docker se cerró: cuándo intentar compactar.
     let mut compactar_en: Option<Instant> = None;
+    // Doble clic al .exe con el vigilante ya corriendo: vuelve a mostrar el notch al instante.
+    let evento = sistema::evento_mostrar();
+    let mut pedido = false;
     loop {
         let activo = sistema::docker_activo();
-        if activo && !antes {
+        if (activo && !antes) || pedido {
             oculto_por_usuario = false;
         }
         // El notch está siempre: dormido con Docker apagado, con los indicadores cuando está abierto.
@@ -56,13 +59,18 @@ pub fn correr() {
             }
         }
         antes = activo;
-        sleep(Duration::from_secs(4));
+        pedido = sistema::esperar_mostrar(evento, 4000);
     }
 }
 
 fn intentar() -> Resultado {
     let cfg: Config = config::leer("config.json");
     let est: Estado = config::leer("estado.json");
+    if est.saltar {
+        // «Solo cerrar Docker»: esta vez no se compacta.
+        config::cambiar_estado(|e| e.saltar = false);
+        return Resultado::Listo;
+    }
     let tam = sistema::tam_vhdx().unwrap_or(0);
     let recuperable = est.usado.map(|u| tam.saturating_sub(u + BASE)).unwrap_or(0);
     let hace_falta = est.forzar || (cfg.compactar_auto && recuperable >= MINIMO);

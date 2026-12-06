@@ -24,6 +24,45 @@ pub fn instancia_unica(nombre: &str) -> bool {
     !h.is_null() && unsafe { GetLastError() } != ERROR_ALREADY_EXISTS
 }
 
+/// Evento con nombre para pedirle al vigilante que vuelva a mostrar el notch (doble clic al .exe).
+const MOSTRAR: &str = r"Local\VigiaDockerMostrar";
+
+fn ancho(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(Some(0)).collect()
+}
+
+/// Lo crea el vigilante; devuelve el handle para esperar en él.
+pub fn evento_mostrar() -> windows_sys::Win32::Foundation::HANDLE {
+    use windows_sys::Win32::System::Threading::CreateEventW;
+    let n = ancho(MOSTRAR);
+    unsafe { CreateEventW(std::ptr::null(), 0, 0, n.as_ptr()) }
+}
+
+/// Lo llama una segunda instancia: avisa al vigilante que ya corre.
+pub fn pedir_mostrar() {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{EVENT_MODIFY_STATE, OpenEventW, SetEvent};
+    let n = ancho(MOSTRAR);
+    let h = unsafe { OpenEventW(EVENT_MODIFY_STATE, 0, n.as_ptr()) };
+    if !h.is_null() {
+        unsafe {
+            SetEvent(h);
+            CloseHandle(h);
+        }
+    }
+}
+
+/// Espera hasta `ms` o hasta que alguien pida mostrar el notch (true).
+pub fn esperar_mostrar(h: windows_sys::Win32::Foundation::HANDLE, ms: u32) -> bool {
+    use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
+    use windows_sys::Win32::System::Threading::WaitForSingleObject;
+    if h.is_null() {
+        std::thread::sleep(std::time::Duration::from_millis(ms as u64));
+        return false;
+    }
+    unsafe { WaitForSingleObject(h, ms) == WAIT_OBJECT_0 }
+}
+
 pub fn exe() -> PathBuf {
     std::env::current_exe().unwrap_or_default()
 }

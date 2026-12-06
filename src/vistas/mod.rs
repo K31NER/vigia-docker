@@ -21,6 +21,8 @@ pub struct Vista<'a> {
     pub pasado: bool,
     /// Grupos de contenedores abiertos.
     pub expandidos: &'a HashSet<String>,
+    /// Dentro de Ajustes › Notch.
+    pub sub_notch: bool,
 }
 
 pub const ALTO_FILA: f32 = 46.0;

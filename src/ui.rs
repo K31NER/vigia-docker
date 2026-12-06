@@ -31,6 +31,9 @@ pub const I_DETENER: u32 = 0xe047;
 pub const I_REINICIAR: u32 = 0xe5d5;
 pub const I_ABAJO: u32 = 0xe5cf;
 pub const I_DERECHA: u32 = 0xe5cc;
+pub const I_CERRAR: u32 = 0xe8ac;
+pub const I_IZQUIERDA: u32 = 0xe5cb;
+pub const I_NOTCH: u32 = 0xe30b;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Pestana {
@@ -50,6 +53,7 @@ pub enum Zona {
     Cache,
     Imagenes,
     Compactar,
+    Cerrar,
     Ocultar,
     Encender,
     MargenMenos,
@@ -57,6 +61,12 @@ pub enum Zona {
     ReinicioAuto,
     Cancelar,
     CompactarYa,
+    /// Ajustes › Notch.
+    Notch,
+    Atras,
+    Pastilla,
+    SegMenos,
+    SegMas,
     /// Índices de `datos::grupos` y de la lista de contenedores.
     Grupo(usize),
     GrupoIniciar(usize),

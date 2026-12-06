@@ -35,6 +35,7 @@ pub fn dibujar(p: &mut Pintor, t: &mut Toque, v: &Vista, x: f32, w: f32, mut y: 
     y = boton(p, t, Zona::Cache, I_CACHE, &format!("Borrar caché de compilación · {}", gb(cache)), libre && cache > 0, x, w, y);
     y = boton(p, t, Zona::Imagenes, I_IMAGENES, &format!("Borrar imágenes sin uso · {}", gb(imagenes)), libre && imagenes > 0, x, w, y);
     y = boton(p, t, Zona::Compactar, I_COMPACTAR, "Cerrar Docker y compactar", libre && d.tarea != Some(false), x, w, y);
+    y = boton(p, t, Zona::Cerrar, I_CERRAR, "Solo cerrar Docker (sin compactar)", libre, x, w, y);
 
     if let Some(u) = &v.estado.ultima {
         let texto = format!("Última compactación {}: {} → {}", sistema::hace(u.cuando), gb(u.antes), gb(u.despues));

@@ -13,20 +13,27 @@
 Maneja Docker de forma visual sin abrir Docker Desktop, y se ocupa de que su disco no crezca sin control: el
 disco virtual de Docker en WSL (`docker_data.vhdx`) crece pero nunca se encoge solo.
 
-- **Notch arriba en el centro**, como el de una Mac. Con Docker abierto muestra el disco frente a un tope
-  (15 GB por defecto), la RAM y la CPU de WSL. Con Docker apagado queda una pastilla mínima con el botón
-  **Encender Docker**.
-- **Al tocarlo se despliega** con tres pestañas:
-  - **Resumen**: disco, RAM y CPU; borrar caché de compilación o imágenes sin uso; cerrar Docker y compactar.
+- **Notch arriba en el centro**, como el de una Mac, en tres niveles:
+  1. **Pastilla**: solo el estado («Docker encendido», o el aviso en rojo si pasas el tope).
+  2. **Indicadores**: el disco frente a un tope (15 GB por defecto), la RAM y la CPU de WSL. Vuelve sola a
+     la pastilla al quitar el ratón (3 s por defecto, configurable hasta 60 s o desactivable).
+  3. **Tarjeta** con tres pestañas (abajo).
+
+  Con Docker apagado queda una pastilla con el botón **Encender Docker**.
+- **La tarjeta** tiene tres pestañas:
+  - **Resumen**: disco, RAM y CPU; borrar caché de compilación o imágenes sin uso; cerrar Docker y
+    compactar, o solo cerrarlo sin compactar.
   - **Contenedores**: agrupados por proyecto de compose; iniciar, detener o reiniciar un contenedor o el
     grupo entero.
-  - **Ajustes**: el tope, el margen de respaldo, reiniciar para compactar, compactar al cerrar Docker y ocultar.
+  - **Ajustes**: el tope, el margen de respaldo, reiniciar para compactar, compactar al cerrar Docker,
+    **Notch ›** (modo pastilla y tiempo de vuelta) y ocultar.
 - **Compacta solo al cerrar Docker** si hay espacio que recuperar: antes hace `fstrim` dentro de Docker para
   que la compactación recupere de verdad.
-- **Avisa si pasas el tope**: el notch se marca con un contorno rojo y la tarjeta se abre sola.
+- **Avisa si pasas el tope**: la pastilla se marca con un contorno rojo y un mensaje corto.
 - **Margen de respaldo** (5 GB por defecto): si el disco pasa de tope + margen, aparece una ventana en el
   centro de la pantalla con 60 s de cuenta atrás. Si no se cancela, limpia la caché, cierra Docker, compacta
   y lo vuelve a abrir levantando los contenedores que estaban corriendo.
+- **Ocultar** lo esconde hasta que Docker se vuelva a abrir; hacer doble clic en el `.exe` lo muestra al instante.
 - **No toca tus datos**: nunca borra contenedores ni volúmenes, solo caché e imágenes que ningún contenedor usa.
 - **Liviano**: ventana nativa de Windows con transparencia por píxel, sin motor gráfico (~12 MB de RAM;
   el vigilante de fondo, ~8 MB). La lista de contenedores solo se consulta mientras se ve.

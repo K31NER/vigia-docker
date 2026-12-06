@@ -29,6 +29,9 @@ fn main() {
         _ => {
             if sistema::instancia_unica(r"Local\VigiaDockerVigilante") {
                 vigilante::correr();
+            } else {
+                // Doble clic con el vigilante ya corriendo: que vuelva a mostrar el notch.
+                sistema::pedir_mostrar();
             }
         }
     }

@@ -12,6 +12,8 @@ pub enum Accion {
     LimpiarCache,
     LimpiarImagenes,
     CerrarYCompactar,
+    /// Cerrar Docker sin compactar.
+    Cerrar,
     Permiso,
     Encender,
     /// Pasó tope + margen: limpiar caché, avisar a Windows del espacio libre y cerrar Docker para compactar.
@@ -152,7 +154,17 @@ pub fn trabajador(datos: Arc<Mutex<Datos>>, rx: Receiver<Accion>, ver_contenedor
                 Accion::LimpiarCache => Some(("Borrando la caché de compilación", vec!["builder".into(), "prune".into(), "-a".into(), "-f".into()])),
                 Accion::LimpiarImagenes => Some(("Borrando imágenes sin uso", vec!["image".into(), "prune".into(), "-a".into(), "-f".into()])),
                 Accion::CerrarYCompactar => {
-                    config::cambiar_estado(|e| e.forzar = true);
+                    config::cambiar_estado(|e| {
+                        e.forzar = true;
+                        e.saltar = false;
+                    });
+                    Some(("Cerrando Docker", vec!["desktop".into(), "stop".into()]))
+                }
+                Accion::Cerrar => {
+                    config::cambiar_estado(|e| {
+                        e.saltar = true;
+                        e.forzar = false;
+                    });
                     Some(("Cerrando Docker", vec!["desktop".into(), "stop".into()]))
                 }
                 Accion::Encender => Some(("Encendiendo Docker", vec!["desktop".into(), "start".into()])),

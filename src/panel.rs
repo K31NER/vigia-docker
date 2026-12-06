@@ -32,6 +32,8 @@ const CUERPO: f32 = ALTO_FILA + 46.0;
 const WM_DATOS: u32 = WM_APP + 1;
 const RELOJ: usize = 1;
 const RELOJ_CUENTA: usize = 2;
+/// Con Docker abierto, la fila de indicadores vuelve sola a la pastilla al salir el ratón.
+const RELOJ_PASTILLA: usize = 3;
 /// Aviso antes de reiniciar Docker para compactar.
 const ESPERA_REINICIO: Duration = Duration::from_secs(60);
 static VENTANA: AtomicIsize = AtomicIsize::new(0);
@@ -47,7 +49,11 @@ struct App {
     escala: f32,
     pantalla: (i32, i32),
     abierto: bool,
+    /// Con Docker abierto y la tarjeta cerrada: pastilla (true) o fila de indicadores (false).
+    compacto: bool,
     pestana: Pestana,
+    /// Dentro de Ajustes › Notch.
+    sub_notch: bool,
     expandidos: HashSet<String>,
     desplazamiento: f32,
     ancho: f32,
@@ -58,7 +64,6 @@ struct App {
     encima: Option<Zona>,
     zonas: Zonas,
     siguiendo: bool,
-    tope_avisado: bool,
     /// Cuándo se reinicia Docker para compactar (cuenta atrás en marcha).
     reinicio_en: Option<Instant>,
     /// Cancelado por el usuario: no vuelve a avisar hasta que el disco baje del umbral.
@@ -102,6 +107,8 @@ pub fn correr() {
         escala: 1.0,
         pantalla: (1920, 1080),
         abierto,
+        compacto: false,
+        sub_notch: std::env::var_os("VIGIA_SUB").is_some(),
         pestana: match std::env::var("VIGIA_PESTANA").as_deref() {
             Ok("contenedores") => Pestana::Contenedores,
             Ok("ajustes") => Pestana::Ajustes,
@@ -109,15 +116,14 @@ pub fn correr() {
         },
         expandidos: std::env::var("VIGIA_GRUPOS").map(|g| g.split(',').map(str::to_string).collect()).unwrap_or_default(),
         desplazamiento: 0.0,
-        ancho: ANCHO_FILA + 28.0,
-        alto: ALTO_FILA,
+        ancho: dormido::ANCHO,
+        alto: dormido::ALTO,
         apertura: 0.0,
         tick: Instant::now(),
         animando: false,
         encima: None,
         zonas: vec![],
         siguiendo: false,
-        tope_avisado: false,
         reinicio_en: None,
         reinicio_cancelado: false,
         icono: Pixmap::from_vec(include_bytes!("../assets/icono-128.rgba").to_vec(), IntSize::from_wh(128, 128).expect("tamaño"))
@@ -127,6 +133,8 @@ pub fn correr() {
         dialogo_encima: None,
         dialogo_siguiendo: false,
     };
+    let mut app = app;
+    app.compacto = app.cfg.pastilla && std::env::var_os("VIGIA_FILA").is_none();
     APP.with(|a| *a.borrow_mut() = Some(app));
 
     unsafe {
@@ -189,6 +197,16 @@ fn medir_pantalla() {
 unsafe extern "system" fn procedimiento(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     let punto = |lp: LPARAM| ((lp & 0xffff) as i16 as f32, ((lp >> 16) & 0xffff) as i16 as f32);
     match msg {
+        WM_TIMER if wp == RELOJ_PASTILLA => {
+            unsafe { KillTimer(hwnd, RELOJ_PASTILLA) };
+            con_app(|a| {
+                if !a.abierto && a.encima.is_none() && a.cfg.pastilla {
+                    a.compacto = true;
+                }
+                a.pintar(hwnd);
+            });
+            0
+        }
         WM_DATOS | WM_TIMER => {
             con_app(|a| a.pintar(hwnd));
             0
@@ -205,6 +223,7 @@ unsafe extern "system" fn procedimiento(hwnd: HWND, msg: u32, wp: WPARAM, lp: LP
                     let mut t = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
                     unsafe { TrackMouseEvent(&mut t) };
                     a.siguiendo = true;
+                    unsafe { KillTimer(hwnd, RELOJ_PASTILLA) };
                 }
                 let z = a.zona(x / a.escala, y / a.escala);
                 if z != a.encima {
@@ -227,6 +246,9 @@ unsafe extern "system" fn procedimiento(hwnd: HWND, msg: u32, wp: WPARAM, lp: LP
         0x02A3 /* WM_MOUSELEAVE */ => {
             con_app(|a| {
                 a.siguiendo = false;
+                if !a.abierto && !a.compacto && a.cfg.pastilla {
+                    unsafe { SetTimer(hwnd, RELOJ_PASTILLA, a.cfg.pastilla_seg.clamp(1, 60) * 1000, None) };
+                }
                 if a.encima.take().is_some() {
                     a.pintar(hwnd);
                 }
@@ -296,12 +318,23 @@ impl App {
             let _ = self.tx.send(a);
         };
         match z {
+            // Tres niveles con Docker abierto: pastilla → indicadores → tarjeta, y de vuelta en el mismo orden.
             Zona::Fila => {
-                self.abierto = !self.abierto;
+                let docker = d.docker && std::env::var_os("VIGIA_DORMIDO").is_none();
+                if docker && self.compacto && !self.abierto {
+                    self.compacto = false;
+                } else if self.abierto {
+                    // De la tarjeta se baja a los indicadores; de ahí a la pastilla al quitar el ratón.
+                    self.abierto = false;
+                    self.sub_notch = false;
+                } else {
+                    self.abierto = true;
+                }
                 self.desplazamiento = 0.0;
             }
             Zona::Pestana(p) => {
                 self.pestana = p;
+                self.sub_notch = false;
                 self.desplazamiento = 0.0;
             }
             Zona::Grupo(gi) => {
@@ -332,6 +365,7 @@ impl App {
             Zona::Cache => enviar(Accion::LimpiarCache),
             Zona::Imagenes => enviar(Accion::LimpiarImagenes),
             Zona::Compactar => enviar(Accion::CerrarYCompactar),
+            Zona::Cerrar => enviar(Accion::Cerrar),
             Zona::Encender => enviar(Accion::Encender),
             Zona::Cancelar => {
                 self.reinicio_en = None;
@@ -358,6 +392,29 @@ impl App {
                 }
                 self.guardar_cfg();
             }
+            Zona::Notch => {
+                self.sub_notch = true;
+                self.desplazamiento = 0.0;
+            }
+            Zona::Atras => self.sub_notch = false,
+            Zona::Pastilla => {
+                self.cfg.pastilla = !self.cfg.pastilla;
+                if !self.cfg.pastilla {
+                    self.compacto = false;
+                }
+                self.guardar_cfg();
+            }
+            // De 1 en 1 hasta 10 s; luego de 5 en 5 hasta un minuto.
+            Zona::SegMenos => {
+                let s = self.cfg.pastilla_seg;
+                self.cfg.pastilla_seg = if s > 10 { s - 5 } else { s.saturating_sub(1) }.max(1);
+                self.guardar_cfg();
+            }
+            Zona::SegMas => {
+                let s = self.cfg.pastilla_seg;
+                self.cfg.pastilla_seg = if s >= 10 { s + 5 } else { s + 1 }.min(60);
+                self.guardar_cfg();
+            }
             Zona::Ocultar => std::process::exit(10),
         }
         self.pintar(hwnd);
@@ -378,12 +435,7 @@ impl App {
         // VIGIA_CUENTA: simula estar sobre el umbral (con VIGIA_VOLCAR la orden final solo se anota).
         let umbral = ((self.cfg.tope_gb + self.cfg.margen_gb) * sistema::GB) as u64;
         let sobre_umbral = (d.docker && d.vhdx.is_some_and(|v| v > umbral)) || std::env::var_os("VIGIA_CUENTA").is_some();
-        // Al pasarse del tope se abre sola una vez para avisar (si ya pasó el margen, avisa la ventana).
-        if pasado && !sobre_umbral && !self.tope_avisado {
-            self.tope_avisado = true;
-            self.abierto = true;
-            self.pestana = Pestana::Resumen;
-        }
+        // Al pasarse del tope avisa la pastilla (contorno rojo y mensaje); pasado el margen, la ventana.
         // Pasó tope + margen: cuenta atrás en una ventana aparte (se puede cancelar); el notch queda cerrado.
         if !sobre_umbral {
             self.reinicio_cancelado = false;
@@ -415,11 +467,19 @@ impl App {
             self.ver_contenedores.store(false, Ordering::Relaxed);
         }
 
-        let vista = Vista { d: &d, cfg: &self.cfg, estado: &self.estado, pasado, expandidos: &self.expandidos };
-        let (cerrada, ancho_abierta, inicio_cuerpo) = if d.docker {
-            ((ANCHO_FILA + 28.0, ALTO_FILA), ANCHO_ABIERTA, CUERPO)
+        let vista = Vista { d: &d, cfg: &self.cfg, estado: &self.estado, pasado, expandidos: &self.expandidos, sub_notch: self.sub_notch };
+        // Pastilla: con Docker apagado, o con Docker abierto en modo compacto.
+        let pastilla = !d.docker || (self.compacto && !self.abierto);
+        let ancho_pastilla = {
+            let mut p = Pintor { lienzo: None, mascara: None, fuentes: &mut self.fuentes, escala: 1.0, alfa: 1.0 };
+            dormido::ancho(&mut p, &vista)
+        };
+        let (cerrada, ancho_abierta, inicio_cuerpo) = if !d.docker {
+            ((ancho_pastilla, dormido::ALTO), ANCHO_DORMIDA_ABIERTA, dormido::ALTO + 8.0)
+        } else if pastilla {
+            ((ancho_pastilla, dormido::ALTO), ANCHO_ABIERTA, CUERPO)
         } else {
-            ((dormido::ANCHO, dormido::ALTO), ANCHO_DORMIDA_ABIERTA, dormido::ALTO + 8.0)
+            ((ANCHO_FILA + 28.0, ALTO_FILA), ANCHO_ABIERTA, CUERPO)
         };
         let ancho_contenido = ancho_abierta - 2.0 * MARGEN;
 
@@ -458,7 +518,8 @@ impl App {
         let pw = ((self.ancho + 2.0 * FILETE) * e).ceil() as u32;
         let ph = (self.alto * e).ceil() as u32 + 1;
         let (Some(mut lienzo), Some(mut mascara)) = (Pixmap::new(pw, ph), Mask::new(pw, ph)) else { return };
-        let forma = notch(FILETE, self.ancho, self.alto, if d.docker { 24.0 } else { 16.0 });
+        let radio = if self.alto < ALTO_FILA - 4.0 { 16.0 } else { 24.0 };
+        let forma = notch(FILETE, self.ancho, self.alto, radio);
         let mut negro = Paint::default();
         negro.anti_alias = true;
         negro.set_color_rgba8(NEGRO[0], NEGRO[1], NEGRO[2], NEGRO[3]);
@@ -469,7 +530,7 @@ impl App {
             let mut rojo = Paint::default();
             rojo.anti_alias = true;
             rojo.set_color_rgba8(ROJO[0], ROJO[1], ROJO[2], 255);
-            let borde = borde_notch(FILETE, self.ancho, self.alto, if d.docker { 24.0 } else { 16.0 });
+            let borde = borde_notch(FILETE, self.ancho, self.alto, radio);
             let trazo = Stroke { width: 4.0, ..Default::default() };
             lienzo.stroke_path(&borde, &rojo, &trazo, Transform::from_scale(e, e), Some(&mascara));
         }
@@ -500,10 +561,10 @@ impl App {
                 }
             }
             p.alfa = 1.0;
-            if d.docker {
-                vistas::fila(&mut p, &vista, x0 + (self.ancho - ANCHO_FILA) / 2.0, self.encima == Some(Zona::Fila) || self.abierto);
-            } else {
+            if pastilla {
                 dormido::fila(&mut p, &vista, x0 + self.ancho / 2.0);
+            } else {
+                vistas::fila(&mut p, &vista, x0 + (self.ancho - ANCHO_FILA) / 2.0, self.encima == Some(Zona::Fila) || self.abierto);
             }
         }
         self.zonas = zonas;

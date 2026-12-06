@@ -15,13 +15,17 @@ pub struct Config {
     pub margen_gb: f64,
     /// Al pasar tope + margen: aviso de 60 s, cerrar Docker, compactar y volver a abrirlo.
     pub reinicio_auto: bool,
+    /// Con Docker abierto, el notch descansa como pastilla (solo el estado) en vez de con los indicadores.
+    pub pastilla: bool,
+    /// Segundos sin el ratón encima para volver de los indicadores a la pastilla.
+    pub pastilla_seg: u32,
     /// Altura de la barra en la pantalla (puntos).
     pub y: Option<f32>,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Self { tope_gb: 15.0, compactar_auto: true, margen_gb: 5.0, reinicio_auto: true, y: None }
+        Self { tope_gb: 15.0, compactar_auto: true, margen_gb: 5.0, reinicio_auto: true, pastilla: true, pastilla_seg: 3, y: None }
     }
 }
 
@@ -33,6 +37,8 @@ pub struct Estado {
     pub usado_cuando: u64,
     /// Compactar al cerrar Docker aunque no se pase del mínimo («Cerrar Docker y compactar»).
     pub forzar: bool,
+    /// «Cerrar Docker» (sin compactar): la próxima vez que se cierre no se compacta.
+    pub saltar: bool,
     /// Volver a abrir Docker cuando termine la compactación (reinicio automático).
     pub reabrir: bool,
     /// Contenedores que corrían antes del reinicio: se vuelven a iniciar al reabrir Docker
