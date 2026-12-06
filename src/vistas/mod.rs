@@ -5,6 +5,8 @@ pub mod ajustes;
 pub mod contenedores;
 pub mod dialogo;
 pub mod dormido;
+pub mod espacio;
+pub mod registros;
 pub mod resumen;
 
 use crate::config::{Config, Estado};
@@ -23,6 +25,8 @@ pub struct Vista<'a> {
     pub expandidos: &'a HashSet<String>,
     /// Dentro de Ajustes › Notch.
     pub sub_notch: bool,
+    /// Botón de borrar esperando la confirmación.
+    pub confirmar: Option<Zona>,
 }
 
 pub const ALTO_FILA: f32 = 46.0;

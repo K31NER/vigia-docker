@@ -34,12 +34,19 @@ pub const I_DERECHA: u32 = 0xe5cc;
 pub const I_CERRAR: u32 = 0xe8ac;
 pub const I_IZQUIERDA: u32 = 0xe5cb;
 pub const I_ABRIR: u32 = 0xe89e;
+pub const I_REGISTROS: u32 = 0xe873;
+pub const I_BORRAR: u32 = 0xe872;
+pub const I_CANDADO: u32 = 0xe897;
+pub const I_SIN_CANDADO: u32 = 0xe898;
+pub const I_COPIAR: u32 = 0xe14d;
+pub const I_X: u32 = 0xe5cd;
 pub const I_NOTCH: u32 = 0xe30b;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Pestana {
     Resumen,
     Contenedores,
+    Espacio,
     Ajustes,
 }
 
@@ -79,6 +86,13 @@ pub enum Zona {
     Puerto(u16),
     /// Ya se vieron los contenedores caídos.
     Entendido,
+    /// Índices de la lista de contenedores / de `Espacio`.
+    Registros(usize),
+    BorrarImagen(usize),
+    BorrarVolumen(usize),
+    Proteger(usize),
+    Copiar,
+    CerrarRegistros,
 }
 
 #[derive(Clone, Copy)]
@@ -187,7 +201,12 @@ pub fn recortar(p: &Pintor, s: &str, tam: f32, f: u8, ancho: f32) -> String {
 
 /// Selector de segmentos al estilo iOS.
 pub fn segmentos(p: &mut Pintor, t: &mut Toque, actual: Pestana, x: f32, w: f32, y: f32) -> f32 {
-    let opciones = [(Pestana::Resumen, "Resumen"), (Pestana::Contenedores, "Contenedores"), (Pestana::Ajustes, "Ajustes")];
+    let opciones = [
+        (Pestana::Resumen, "Resumen"),
+        (Pestana::Contenedores, "Contenedores"),
+        (Pestana::Espacio, "Espacio"),
+        (Pestana::Ajustes, "Ajustes"),
+    ];
     p.rect(x, y, w, 32.0, 10.0, BOTON);
     let ancho = (w - 4.0) / opciones.len() as f32;
     for (i, (pestana, texto)) in opciones.into_iter().enumerate() {
@@ -198,7 +217,7 @@ pub fn segmentos(p: &mut Pintor, t: &mut Toque, actual: Pestana, x: f32, w: f32,
             p.rect(sx, y + 2.0, ancho, 28.0, 8.0, BOTON_ENCIMA);
         }
         let color = if elegida || encima { BLANCO } else { GRIS };
-        p.texto(texto, sx + ancho / 2.0, y + 16.0, 13.0, if elegida { NEGRITA } else { NORMAL }, color, 0.5);
+        p.texto(texto, sx + ancho / 2.0, y + 16.0, 12.5, if elegida { NEGRITA } else { NORMAL }, color, 0.5);
     }
     y + 42.0
 }

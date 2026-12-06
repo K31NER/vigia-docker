@@ -24,6 +24,40 @@ pub enum Accion {
     Contenedores(Vec<String>, &'static str),
     /// Ya se vieron los avisos de contenedores caídos.
     Entendido,
+    /// `docker rmi` (solo imágenes sin uso).
+    BorrarImagen(String),
+    /// `docker volume rm` (solo sin uso y sin candado).
+    BorrarVolumen(String),
+    /// Seguir los registros de un contenedor (id, título); None deja de seguirlos.
+    VerRegistros(Option<(String, String)>),
+}
+
+#[derive(Clone)]
+pub struct Imagen {
+    pub id: String,
+    pub nombre: String,
+    pub tam: String,
+    pub en_uso: bool,
+}
+
+#[derive(Clone)]
+pub struct Volumen {
+    pub nombre: String,
+    pub tam: String,
+    pub en_uso: bool,
+}
+
+#[derive(Clone, Default)]
+pub struct Espacio {
+    pub imagenes: Vec<Imagen>,
+    pub volumenes: Vec<Volumen>,
+}
+
+/// Las últimas líneas de los registros de un contenedor.
+#[derive(Clone)]
+pub struct Registros {
+    pub titulo: String,
+    pub lineas: Vec<String>,
 }
 
 /// Un contenedor que terminó solo con error (o sin memoria).
@@ -66,6 +100,81 @@ pub struct Datos {
     pub contenedores: Option<Vec<Contenedor>>,
     /// Contenedores que se cayeron y aún no se han visto.
     pub caidas: Vec<Caida>,
+    /// Imágenes y volúmenes (solo mientras se ve su pestaña).
+    pub espacio: Option<Espacio>,
+    /// Registros del contenedor que se está mirando.
+    pub registros: Option<Registros>,
+}
+
+/// Imágenes y volúmenes con su tamaño, de mayor a menor (`docker system df -v`, menos de un segundo).
+fn leer_espacio() -> Option<Espacio> {
+    let o = sistema::oculto("docker", &["system", "df", "-v", "--format", "{{json .}}"])?;
+    if !o.status.success() {
+        return None;
+    }
+    let v: serde_json::Value = serde_json::from_slice(&o.stdout).ok()?;
+    let txt = |x: &serde_json::Value, k: &str| x.get(k).and_then(|s| s.as_str()).unwrap_or("").to_string();
+    let lista = |k: &str| v.get(k).and_then(|l| l.as_array()).cloned().unwrap_or_default();
+    let bytes = |t: &str| sistema::bytes_de(t).unwrap_or(0);
+    let mut imagenes: Vec<Imagen> = lista("Images")
+        .iter()
+        .map(|i| {
+            let (repo, tag, id) = (txt(i, "Repository"), txt(i, "Tag"), txt(i, "ID"));
+            let nombre = if repo == "<none>" || repo.is_empty() {
+                format!("sin nombre ({})", id.trim_start_matches("sha256:").chars().take(12).collect::<String>())
+            } else {
+                format!("{repo}:{tag}")
+            };
+            Imagen { id, nombre, tam: txt(i, "Size"), en_uso: txt(i, "Containers") != "0" }
+        })
+        .collect();
+    imagenes.sort_by_key(|i| std::cmp::Reverse(bytes(&i.tam)));
+    let mut volumenes: Vec<Volumen> = lista("Volumes")
+        .iter()
+        .map(|x| Volumen { nombre: txt(x, "Name"), tam: txt(x, "Size"), en_uso: txt(x, "Links") != "0" })
+        .collect();
+    volumenes.sort_by_key(|x| std::cmp::Reverse(bytes(&x.tam)));
+    Some(Espacio { imagenes, volumenes })
+}
+
+/// Quita los códigos de color de la terminal («\x1b[32m…»).
+fn sin_ansi(s: &str) -> String {
+    let mut fuera = String::with_capacity(s.len());
+    let mut it = s.chars().peekable();
+    while let Some(c) = it.next() {
+        if c == '\x1b' {
+            if it.peek() == Some(&'[') {
+                it.next();
+                // Hasta la letra que cierra la secuencia.
+                for d in it.by_ref() {
+                    if d.is_ascii_alphabetic() {
+                        break;
+                    }
+                }
+            }
+        } else if c != '\r' {
+            fuera.push(c);
+        }
+    }
+    fuera
+}
+
+/// Últimas 200 líneas de un contenedor, salida normal y de errores juntas y en orden.
+fn leer_registros(id: &str) -> Option<Vec<String>> {
+    use std::io::Read;
+    let (mut lector, escritor) = std::io::pipe().ok()?;
+    let mut hijo = sistema::orden("docker")
+        .args(["logs", "--tail", "200", id])
+        .stdin(std::process::Stdio::null())
+        .stdout(escritor.try_clone().ok()?)
+        .stderr(escritor)
+        .spawn()
+        .ok()?;
+    // La orden (con sus copias del extremo de escritura) ya se soltó: la lectura termina cuando docker termina.
+    let mut buf = Vec::new();
+    lector.read_to_end(&mut buf).ok()?;
+    hijo.wait().ok()?;
+    Some(String::from_utf8_lossy(&buf).lines().map(sin_ansi).collect())
 }
 
 /// «0.0.0.0:8800->8000/tcp, [::]:8800->8000/tcp» → [8800].
@@ -137,7 +246,7 @@ fn leer_contenedores() -> Option<Vec<Contenedor>> {
 }
 
 /// CPU y RAM cada 3 s (baratas); los contenedores solo mientras se ven; el disco por dentro cada 10 min.
-pub fn trabajador(datos: Arc<Mutex<Datos>>, rx: Receiver<Accion>, ver_contenedores: Arc<AtomicBool>, avisar: fn()) {
+pub fn trabajador(datos: Arc<Mutex<Datos>>, rx: Receiver<Accion>, ver_contenedores: Arc<AtomicBool>, ver_espacio: Arc<AtomicBool>, avisar: fn()) {
     let nucleos = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1) as f32;
     let mut ultima_medida: Option<Instant> = None;
     let mut ultima_tarea: Option<Instant> = None;
@@ -146,6 +255,10 @@ pub fn trabajador(datos: Arc<Mutex<Datos>>, rx: Receiver<Accion>, ver_contenedor
     let total = sistema::memoria_total();
     // Escucha de eventos (contenedores caídos): un hilo mientras Docker responde.
     let escuchando = Arc::new(AtomicBool::new(false));
+    // Imágenes y volúmenes: al abrir la pestaña, tras borrar algo y cada 30 s mientras se ve.
+    let mut ultimo_espacio: Option<Instant> = None;
+    // Contenedor cuyos registros se siguen (se releen cada vuelta mientras la ventana está abierta).
+    let mut registros_de: Option<(String, String)> = None;
     let cambiar = |f: &dyn Fn(&mut Datos)| {
         if let Ok(mut d) = datos.lock() {
             f(&mut d);
@@ -233,6 +346,23 @@ pub fn trabajador(datos: Arc<Mutex<Datos>>, rx: Receiver<Accion>, ver_contenedor
                     });
                     Some(("Cerrando Docker para compactar", vec!["desktop".into(), "stop".into()]))
                 }
+                Accion::BorrarImagen(id) => {
+                    ultimo_espacio = None;
+                    Some(("Borrando la imagen", vec!["rmi".into(), id]))
+                }
+                Accion::BorrarVolumen(nombre) => {
+                    ultimo_espacio = None;
+                    // El candado se vuelve a mirar aquí, no solo en la interfaz.
+                    let cfg: config::Config = config::leer("config.json");
+                    (!config::protegido(&cfg, &nombre)).then(|| ("Borrando el volumen", vec!["volume".into(), "rm".into(), nombre]))
+                }
+                Accion::VerRegistros(cual) => {
+                    registros_de = cual;
+                    if registros_de.is_none() {
+                        cambiar(&|d| d.registros = None);
+                    }
+                    None
+                }
                 Accion::Entendido => {
                     cambiar(&|d| d.caidas.clear());
                     None
@@ -267,6 +397,23 @@ pub fn trabajador(datos: Arc<Mutex<Datos>>, rx: Receiver<Accion>, ver_contenedor
             }
         }
 
+        if let Some((id, titulo)) = &registros_de
+            && docker
+            && let Some(lineas) = leer_registros(id)
+        {
+            let r = Registros { titulo: titulo.clone(), lineas };
+            cambiar(&|d| d.registros = Some(r.clone()));
+        }
+        let viendo_espacio = docker && ver_espacio.load(Ordering::Relaxed);
+        if viendo_espacio && ultimo_espacio.is_none_or(|t| t.elapsed() > Duration::from_secs(30)) {
+            if let Some(e) = leer_espacio() {
+                cambiar(&|d| d.espacio = Some(e.clone()));
+            }
+            ultimo_espacio = Some(Instant::now());
+        }
+        if !viendo_espacio {
+            ultimo_espacio = None;
+        }
         if docker && ver_contenedores.load(Ordering::Relaxed)
             && let Some(lista) = leer_contenedores()
         {

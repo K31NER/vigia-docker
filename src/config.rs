@@ -19,13 +19,15 @@ pub struct Config {
     pub pastilla: bool,
     /// Segundos sin el ratón encima para volver de los indicadores a la pastilla.
     pub pastilla_seg: u32,
+    /// Volúmenes que nunca se borran desde el notch (nombre exacto, o prefijo terminado en «*»).
+    pub protegidos: Vec<String>,
     /// Altura de la barra en la pantalla (puntos).
     pub y: Option<f32>,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Self { tope_gb: 15.0, compactar_auto: true, margen_gb: 5.0, reinicio_auto: true, pastilla: true, pastilla_seg: 3, y: None }
+        Self { tope_gb: 15.0, compactar_auto: true, margen_gb: 5.0, reinicio_auto: true, pastilla: true, pastilla_seg: 3, protegidos: vec![], y: None }
     }
 }
 
@@ -90,4 +92,12 @@ pub fn cambiar_estado(f: impl FnOnce(&mut Estado)) {
 
 pub fn ahora() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+/// ¿Este volumen está protegido (no se puede borrar desde el notch)?
+pub fn protegido(cfg: &Config, nombre: &str) -> bool {
+    cfg.protegidos.iter().any(|p| match p.strip_suffix('*') {
+        Some(prefijo) => nombre.starts_with(prefijo),
+        None => p == nombre,
+    })
 }

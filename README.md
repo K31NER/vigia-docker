@@ -17,14 +17,18 @@ disco virtual de Docker en WSL (`docker_data.vhdx`) crece pero nunca se encoge s
   1. **Pastilla**: solo el estado («Docker encendido», o el aviso en rojo si pasas el tope).
   2. **Indicadores**: el disco frente a un tope (15 GB por defecto), la RAM y la CPU de WSL. Vuelve sola a
      la pastilla al quitar el ratón (3 s por defecto, configurable hasta 60 s o desactivable).
-  3. **Tarjeta** con tres pestañas (abajo).
+  3. **Tarjeta** con cuatro pestañas (abajo).
 
   Con Docker apagado queda una pastilla con el botón **Encender Docker**.
-- **La tarjeta** tiene tres pestañas:
+- **La tarjeta** tiene cuatro pestañas:
   - **Resumen**: disco, RAM y CPU; borrar caché de compilación o imágenes sin uso; cerrar Docker y
     compactar, o solo cerrarlo sin compactar.
   - **Contenedores**: agrupados por proyecto de compose; iniciar, detener o reiniciar un contenedor o el
-    grupo entero. Los puertos publicados se abren en el navegador con un clic.
+    grupo entero. Los puertos publicados se abren en el navegador con un clic, y cada contenedor tiene sus
+    **registros** en una ventana flotante (últimas 200 líneas, se actualizan solas, con botón para copiarlas).
+  - **Espacio**: imágenes y volúmenes con su tamaño. Solo se borra lo que no usa ningún contenedor, con
+    doble clic de confirmación; los volúmenes con **candado** (nombre exacto o prefijo con `*`, por ejemplo
+    `miproyecto_*`) nunca se borran desde aquí.
   - **Ajustes**: el tope, el margen de respaldo, reiniciar para compactar, compactar al cerrar Docker,
     **Notch ›** (modo pastilla y tiempo de vuelta) y ocultar.
 - **Compacta solo al cerrar Docker** si hay espacio que recuperar: antes hace `fstrim` dentro de Docker para

@@ -25,7 +25,7 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 const FILETE: f32 = 14.0;
-const ANCHO_ABIERTA: f32 = 340.0;
+const ANCHO_ABIERTA: f32 = 400.0;
 const ANCHO_DORMIDA_ABIERTA: f32 = 300.0;
 const MARGEN: f32 = 20.0;
 /// Donde empieza el contenido bajo la fila y el selector de pestañas.
@@ -37,6 +37,9 @@ const RELOJ_CUENTA: usize = 2;
 /// Con Docker abierto, la fila de indicadores vuelve sola a la pastilla al salir el ratón.
 const RELOJ_PASTILLA: usize = 3;
 const ATAJO: i32 = 1;
+/// Quita el «¿Borrar?» sin confirmar y el «Copiado».
+const RELOJ_EXPIRA: usize = 4;
+const CONFIRMAR: Duration = Duration::from_secs(4);
 /// Aviso antes de reiniciar Docker para compactar.
 const ESPERA_REINICIO: Duration = Duration::from_secs(60);
 static VENTANA: AtomicIsize = AtomicIsize::new(0);
@@ -77,6 +80,19 @@ struct App {
     dialogo_zonas: Zonas,
     dialogo_encima: Option<Zona>,
     dialogo_siguiendo: bool,
+    ver_espacio: Arc<AtomicBool>,
+    /// Botón de borrar que espera el segundo clic.
+    confirmar: Option<(Zona, Instant)>,
+    /// Ventana de registros (0 = cerrada).
+    registros: isize,
+    registros_abiertos: bool,
+    registros_zonas: Zonas,
+    registros_encima: Option<Zona>,
+    registros_siguiendo: bool,
+    registros_desplazamiento: f32,
+    /// Pegados al final (como `tail -f`) hasta que se sube con la rueda.
+    registros_abajo: bool,
+    copiado: Option<Instant>,
 }
 
 thread_local! {
@@ -94,9 +110,10 @@ pub fn correr() {
     unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
     let datos = Arc::new(Mutex::new(Datos { docker: true, ..Default::default() }));
     let ver_contenedores = Arc::new(AtomicBool::new(false));
+    let ver_espacio = Arc::new(AtomicBool::new(false));
     let (tx, rx) = channel();
-    let (d, v) = (datos.clone(), ver_contenedores.clone());
-    std::thread::spawn(move || datos::trabajador(d, rx, v, avisar_ventana));
+    let (d, v, ve) = (datos.clone(), ver_contenedores.clone(), ver_espacio.clone());
+    std::thread::spawn(move || datos::trabajador(d, rx, v, ve, avisar_ventana));
 
     let abierto = std::env::var_os("VIGIA_ABIERTO").is_some();
     let app = App {
@@ -115,6 +132,7 @@ pub fn correr() {
         pestana: match std::env::var("VIGIA_PESTANA").as_deref() {
             Ok("contenedores") => Pestana::Contenedores,
             Ok("ajustes") => Pestana::Ajustes,
+            Ok("espacio") => Pestana::Espacio,
             _ => Pestana::Resumen,
         },
         expandidos: std::env::var("VIGIA_GRUPOS").map(|g| g.split(',').map(str::to_string).collect()).unwrap_or_default(),
@@ -135,8 +153,24 @@ pub fn correr() {
         dialogo_zonas: vec![],
         dialogo_encima: None,
         dialogo_siguiendo: false,
+        ver_espacio,
+        confirmar: None,
+        registros: 0,
+        registros_abiertos: std::env::var_os("VIGIA_REGISTROS").is_some(),
+        registros_zonas: vec![],
+        registros_encima: None,
+        registros_siguiendo: false,
+        registros_desplazamiento: 0.0,
+        registros_abajo: true,
+        copiado: None,
     };
     let mut app = app;
+    // VIGIA_REGISTROS=id: abre los registros de ese contenedor (pruebas).
+    if let Ok(id) = std::env::var("VIGIA_REGISTROS")
+        && !id.is_empty()
+    {
+        let _ = app.tx.send(Accion::VerRegistros(Some((id, "prueba".into()))));
+    }
     app.compacto = app.cfg.pastilla && std::env::var_os("VIGIA_FILA").is_none();
     APP.with(|a| *a.borrow_mut() = Some(app));
 
@@ -158,6 +192,8 @@ pub fn correr() {
         RegisterClassW(&wc);
         let clase_dialogo: Vec<u16> = "VigiaDockerDialogo\0".encode_utf16().collect();
         RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(procedimiento_dialogo), lpszClassName: clase_dialogo.as_ptr(), ..wc });
+        let clase_registros: Vec<u16> = "VigiaDockerRegistros\0".encode_utf16().collect();
+        RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(procedimiento_registros), lpszClassName: clase_registros.as_ptr(), ..wc });
         let titulo: Vec<u16> = "Vigía Docker\0".encode_utf16().collect();
         let hwnd = CreateWindowExW(
             WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
@@ -204,6 +240,11 @@ fn medir_pantalla() {
 unsafe extern "system" fn procedimiento(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     let punto = |lp: LPARAM| ((lp & 0xffff) as i16 as f32, ((lp >> 16) & 0xffff) as i16 as f32);
     match msg {
+        WM_TIMER if wp == RELOJ_EXPIRA => {
+            unsafe { KillTimer(hwnd, RELOJ_EXPIRA) };
+            con_app(|a| a.pintar(hwnd));
+            0
+        }
         WM_TIMER if wp == RELOJ_PASTILLA => {
             unsafe { KillTimer(hwnd, RELOJ_PASTILLA) };
             con_app(|a| {
@@ -312,6 +353,7 @@ fn cuerpo(p: &mut Pintor, t: &mut Toque, v: &Vista, pestana: Pestana, x: f32, w:
     match pestana {
         Pestana::Resumen => vistas::resumen::dibujar(p, t, v, x, w, y),
         Pestana::Contenedores => vistas::contenedores::dibujar(p, t, v, x, w, y),
+        Pestana::Espacio => vistas::espacio::dibujar(p, t, v, x, w, y),
         Pestana::Ajustes => vistas::ajustes::dibujar(p, t, v, x, w, y),
     }
 }
@@ -437,6 +479,63 @@ impl App {
             }
             Zona::Puerto(puerto) => abrir(&format!("http://localhost:{puerto}")),
             Zona::Entendido => enviar(Accion::Entendido),
+            Zona::Registros(i) => {
+                if let Some(c) = lista.get(i) {
+                    let titulo = match &c.proyecto {
+                        Some(p) => format!("{} · {p}", c.nombre),
+                        None => c.nombre.clone(),
+                    };
+                    if let Ok(mut d) = self.datos.lock() {
+                        d.registros = None;
+                    }
+                    enviar(Accion::VerRegistros(Some((c.id.clone(), titulo))));
+                    self.registros_abiertos = true;
+                    self.registros_abajo = true;
+                }
+            }
+            Zona::CerrarRegistros => {
+                self.registros_abiertos = false;
+                enviar(Accion::VerRegistros(None));
+            }
+            Zona::Copiar => {
+                let texto = d.registros.as_ref().map(|r| r.lineas.join("\n")).unwrap_or_default();
+                if sistema::copiar(&texto) {
+                    self.copiado = Some(Instant::now());
+                    unsafe { SetTimer(hwnd, RELOJ_EXPIRA, 1600, None) };
+                }
+            }
+            // Borrar pide dos clics: el primero lo pone en rojo («¿Borrar?») durante unos segundos.
+            Zona::BorrarImagen(i) | Zona::BorrarVolumen(i) => {
+                if self.confirmar.is_some_and(|(c, t)| c == z && t.elapsed() < CONFIRMAR) {
+                    self.confirmar = None;
+                    let e = d.espacio.clone().unwrap_or_default();
+                    match z {
+                        Zona::BorrarImagen(_) => {
+                            if let Some(img) = e.imagenes.get(i).filter(|x| !x.en_uso) {
+                                enviar(Accion::BorrarImagen(img.id.clone()));
+                            }
+                        }
+                        _ => {
+                            if let Some(v) = e.volumenes.get(i).filter(|v| !v.en_uso && !config::protegido(&self.cfg, &v.nombre)) {
+                                enviar(Accion::BorrarVolumen(v.nombre.clone()));
+                            }
+                        }
+                    }
+                } else {
+                    self.confirmar = Some((z, Instant::now()));
+                    unsafe { SetTimer(hwnd, RELOJ_EXPIRA, CONFIRMAR.as_millis() as u32 + 50, None) };
+                }
+            }
+            Zona::Proteger(i) => {
+                if let Some(v) = d.espacio.as_ref().and_then(|e| e.volumenes.get(i)) {
+                    if let Some(pos) = self.cfg.protegidos.iter().position(|p| p == &v.nombre) {
+                        self.cfg.protegidos.remove(pos);
+                    } else if !config::protegido(&self.cfg, &v.nombre) {
+                        self.cfg.protegidos.push(v.nombre.clone());
+                    }
+                    self.guardar_cfg();
+                }
+            }
             Zona::Ocultar => std::process::exit(10),
         }
         self.pintar(hwnd);
@@ -518,8 +617,34 @@ impl App {
         if !ver {
             self.ver_contenedores.store(false, Ordering::Relaxed);
         }
+        let ver = self.abierto && d.docker && self.pestana == Pestana::Espacio;
+        if ver && !self.ver_espacio.swap(true, Ordering::Relaxed) {
+            let _ = self.tx.send(Accion::Refrescar);
+        }
+        if !ver {
+            self.ver_espacio.store(false, Ordering::Relaxed);
+        }
+        if self.confirmar.is_some_and(|(_, t)| t.elapsed() >= CONFIRMAR) {
+            self.confirmar = None;
+        }
+        if self.copiado.is_some_and(|t| t.elapsed() > Duration::from_millis(1500)) {
+            self.copiado = None;
+        }
+        // Sin Docker no hay registros que mirar.
+        if self.registros_abiertos && !d.docker {
+            self.registros_abiertos = false;
+            let _ = self.tx.send(Accion::VerRegistros(None));
+        }
 
-        let vista = Vista { d: &d, cfg: &self.cfg, estado: &self.estado, pasado, expandidos: &self.expandidos, sub_notch: self.sub_notch };
+        let vista = Vista {
+            d: &d,
+            cfg: &self.cfg,
+            estado: &self.estado,
+            pasado,
+            expandidos: &self.expandidos,
+            sub_notch: self.sub_notch,
+            confirmar: self.confirmar.map(|(z, _)| z),
+        };
         // Pastilla: con Docker apagado, o con Docker abierto en modo compacto.
         let pastilla = !d.docker || (self.compacto && !self.abierto);
         let ancho_pastilla = {
@@ -631,6 +756,83 @@ impl App {
             self.pintar_dialogo();
         } else {
             self.cerrar_dialogo();
+        }
+        if self.registros_abiertos {
+            self.pintar_registros();
+        } else {
+            self.cerrar_registros();
+        }
+    }
+
+    /// Abre (si hace falta) y dibuja la ventana de registros en el centro de la pantalla.
+    fn pintar_registros(&mut self) {
+        use vistas::registros as r;
+        if self.registros == 0 {
+            unsafe {
+                let clase: Vec<u16> = "VigiaDockerRegistros\0".encode_utf16().collect();
+                let titulo: Vec<u16> = "Registros · Vigía Docker\0".encode_utf16().collect();
+                let h = CreateWindowExW(
+                    WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+                    clase.as_ptr(),
+                    titulo.as_ptr(),
+                    WS_POPUP,
+                    0,
+                    0,
+                    1,
+                    1,
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    GetModuleHandleW(std::ptr::null()),
+                    std::ptr::null(),
+                );
+                self.registros = h as isize;
+            }
+        }
+        let registros = self.datos.lock().ok().and_then(|d| d.registros.clone());
+        let renglones = {
+            let p = Pintor { lienzo: None, mascara: None, fuentes: &mut self.fuentes, escala: 1.0, alfa: 1.0 };
+            registros.as_ref().map(|x| r::renglones(&p, x)).unwrap_or_default()
+        };
+        let maximo = (r::alto_contenido(renglones.len()) - r::alto_cuerpo()).max(0.0);
+        if self.registros_abajo {
+            self.registros_desplazamiento = maximo;
+        }
+        self.registros_desplazamiento = self.registros_desplazamiento.clamp(0.0, maximo);
+        if self.registros_desplazamiento >= maximo - 0.5 {
+            self.registros_abajo = true;
+        }
+        let e = self.escala;
+        let (w, h) = (r::ANCHO + 2.0 * r::SOMBRA, r::ALTO + 2.0 * r::SOMBRA);
+        let (pw, ph) = ((w * e).ceil() as u32, (h * e).ceil() as u32);
+        let Some(mut lienzo) = Pixmap::new(pw, ph) else { return };
+        let mut zonas = vec![];
+        {
+            let mut p = Pintor { lienzo: Some(&mut lienzo), mascara: None, fuentes: &mut self.fuentes, escala: e, alfa: 1.0 };
+            let mut t = Toque { zonas: &mut zonas, encima: self.registros_encima };
+            r::dibujar(&mut p, &mut t, registros.as_ref(), &renglones, self.registros_desplazamiento, self.copiado.is_some());
+        }
+        self.registros_zonas = zonas;
+        if let Some(c) = std::env::var_os("VIGIA_VOLCAR") {
+            let _ = std::fs::write(std::path::Path::new(&c).join(format!("registros-{pw}x{ph}.rgba")), lienzo.data());
+        }
+        let pos = ((self.pantalla.0 - pw as i32) / 2, (self.pantalla.1 - ph as i32) / 3);
+        let hwnd = self.registros as HWND;
+        presentar(hwnd, &lienzo, pos);
+        unsafe {
+            if IsWindowVisible(hwnd) == 0 {
+                ShowWindow(hwnd, SW_SHOW);
+                SetForegroundWindow(hwnd);
+            }
+        }
+    }
+
+    fn cerrar_registros(&mut self) {
+        if self.registros != 0 {
+            let h = std::mem::take(&mut self.registros) as HWND;
+            self.registros_zonas.clear();
+            self.registros_encima = None;
+            self.registros_siguiendo = false;
+            unsafe { DestroyWindow(h) };
         }
     }
 
@@ -809,4 +1011,56 @@ fn abrir(url: &str) {
     let ancho = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
     let (verbo, dir) = (ancho("open"), ancho(url));
     unsafe { ShellExecuteW(std::ptr::null_mut(), verbo.as_ptr(), dir.as_ptr(), std::ptr::null(), std::ptr::null(), SW_SHOWNORMAL) };
+}
+
+/// Mensajes de la ventana de registros: ratón, rueda y Esc para cerrarla.
+unsafe extern "system" fn procedimiento_registros(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    let punto = |lp: LPARAM| ((lp & 0xffff) as i16 as f32, ((lp >> 16) & 0xffff) as i16 as f32);
+    let zona = |a: &App, x: f32, y: f32| a.registros_zonas.iter().rev().find(|(c, _)| c.tiene(x / a.escala, y / a.escala)).map(|(_, z)| *z);
+    let notch = || VENTANA.load(Ordering::SeqCst) as HWND;
+    let hecho = match msg {
+        WM_MOUSEMOVE => con_app(|a| {
+            if !a.registros_siguiendo {
+                let mut t = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
+                unsafe { TrackMouseEvent(&mut t) };
+                a.registros_siguiendo = true;
+            }
+            let (x, y) = punto(lp);
+            let z = zona(a, x, y);
+            if z != a.registros_encima {
+                a.registros_encima = z;
+                a.pintar_registros();
+            }
+        }),
+        0x02A3 /* WM_MOUSELEAVE */ => con_app(|a| {
+            a.registros_siguiendo = false;
+            if a.registros_encima.take().is_some() {
+                a.pintar_registros();
+            }
+        }),
+        WM_MOUSEWHEEL => con_app(|a| {
+            let pasos = ((wp >> 16) & 0xffff) as i16 as f32 / 120.0;
+            a.registros_desplazamiento -= pasos * 17.0 * 3.0;
+            if pasos > 0.0 {
+                a.registros_abajo = false;
+            }
+            a.pintar_registros();
+        }),
+        WM_SETCURSOR => {
+            if con_app(|a| a.registros_encima.is_some()).unwrap_or(false) {
+                unsafe { SetCursor(LoadCursorW(std::ptr::null_mut(), IDC_HAND)) };
+                return 1;
+            }
+            None
+        }
+        WM_LBUTTONUP => con_app(|a| {
+            let (x, y) = punto(lp);
+            if let Some(z) = zona(a, x, y) {
+                a.tocar(z, notch());
+            }
+        }),
+        WM_KEYDOWN if wp as u16 == 0x1B => con_app(|a| a.tocar(Zona::CerrarRegistros, notch())),
+        _ => None,
+    };
+    if hecho.is_some() { 0 } else { unsafe { DefWindowProcW(hwnd, msg, wp, lp) } }
 }

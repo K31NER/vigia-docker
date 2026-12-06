@@ -10,6 +10,44 @@ pub const TAREA: &str = r"VigiaDocker\Compactar";
 pub const BASE: u64 = 5 * 1024 * 1024 * 1024 / 2;
 const SIN_VENTANA: u32 = 0x0800_0000;
 
+/// Un programa listo para correr sin ventana de consola.
+pub fn orden(programa: &str) -> Command {
+    let mut c = Command::new(programa);
+    c.creation_flags(SIN_VENTANA);
+    c
+}
+
+/// Copia texto al portapapeles de Windows.
+pub fn copiar(texto: &str) -> bool {
+    use windows_sys::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData};
+    use windows_sys::Win32::Foundation::GlobalFree;
+    use windows_sys::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
+    const CF_UNICODETEXT: u32 = 13;
+    let ancho: Vec<u16> = texto.replace('\n', "\r\n").encode_utf16().chain(Some(0)).collect();
+    unsafe {
+        if OpenClipboard(std::ptr::null_mut()) == 0 {
+            return false;
+        }
+        EmptyClipboard();
+        let h = GlobalAlloc(GMEM_MOVEABLE, ancho.len() * 2);
+        let mut bien = false;
+        if !h.is_null() {
+            let p = GlobalLock(h) as *mut u16;
+            if !p.is_null() {
+                std::ptr::copy_nonoverlapping(ancho.as_ptr(), p, ancho.len());
+                GlobalUnlock(h);
+                // Si Windows lo acepta, el portapapeles pasa a ser el dueño de la memoria.
+                bien = !SetClipboardData(CF_UNICODETEXT, h as _).is_null();
+            }
+            if !bien {
+                GlobalFree(h);
+            }
+        }
+        CloseClipboard();
+        bien
+    }
+}
+
 /// Corre un programa sin abrir ventana de consola.
 pub fn oculto(programa: &str, args: &[&str]) -> Option<Output> {
     Command::new(programa).args(args).creation_flags(SIN_VENTANA).output().ok()
@@ -259,7 +297,7 @@ pub fn recortar() -> Option<u64> {
 }
 
 /// «24.89GB» → bytes (Docker usa unidades de 1000).
-fn bytes_de(texto: &str) -> Option<u64> {
+pub fn bytes_de(texto: &str) -> Option<u64> {
     let t = texto.split_whitespace().next()?;
     let corte = t.find(|c: char| c.is_ascii_alphabetic())?;
     let (n, u) = t.split_at(corte);

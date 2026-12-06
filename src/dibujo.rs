@@ -8,10 +8,12 @@ pub type Rgba = [u8; 4];
 pub const NORMAL: u8 = 0;
 pub const NEGRITA: u8 = 1;
 pub const ICONOS: u8 = 2;
+/// Consolas, para los registros.
+pub const MONO: u8 = 3;
 const K: f32 = 0.552_284_8;
 
 pub struct Fuentes {
-    fuentes: [FontVec; 3],
+    fuentes: [FontVec; 4],
     cache: HashMap<(u8, u16), Option<Path>>,
 }
 
@@ -21,7 +23,8 @@ impl Fuentes {
         let iconos = FontVec::try_from_vec(include_bytes!("../assets/MaterialIconsRound-Regular.otf").to_vec()).expect("iconos");
         let normal = sistema("segoeui.ttf").expect("Segoe UI");
         let negrita = sistema("seguisb.ttf").or_else(|| sistema("segoeuib.ttf")).expect("Segoe UI Semibold");
-        Self { fuentes: [normal, negrita, iconos], cache: HashMap::new() }
+        let mono = sistema("consola.ttf").or_else(|| sistema("cour.ttf")).or_else(|| sistema("segoeui.ttf")).expect("Consolas");
+        Self { fuentes: [normal, negrita, iconos, mono], cache: HashMap::new() }
     }
 
     fn escala(&self, f: u8, tam: f32) -> f32 {
