@@ -28,12 +28,15 @@ pub struct Vista<'a> {
     /// Botón de borrar esperando la confirmación.
     pub confirmar: Option<Zona>,
     /// Primera fila visible de cada lista con scroll; la vista la ajusta si se pasa del final.
-    pub inicios: &'a std::cell::Cell<[usize; 3]>,
+    pub inicios: &'a std::cell::Cell<[usize; 4]>,
+    /// Imágenes (0), volúmenes (1) o redes (2) en Espacio.
+    pub seccion: usize,
 }
 
 pub const LISTA_CONTENEDORES: usize = 0;
 pub const LISTA_IMAGENES: usize = 1;
 pub const LISTA_VOLUMENES: usize = 2;
+pub const LISTA_REDES: usize = 3;
 
 /// Una lista que muestra solo lo que cabe en `alto_max` y se recorre con la rueda, fila a fila.
 /// Devuelve (primera, última+1, alto usado). Deja la zona `Lista` para la rueda y una barrita a la derecha.

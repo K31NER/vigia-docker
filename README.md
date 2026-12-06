@@ -26,7 +26,7 @@ disco virtual de Docker en WSL (`docker_data.vhdx`) crece pero nunca se encoge s
   - **Contenedores**: agrupados por proyecto de compose; iniciar, detener o reiniciar un contenedor o el
     grupo entero. Los puertos publicados se abren en el navegador con un clic, y cada contenedor tiene sus
     **registros** en una ventana flotante (últimas 200 líneas, se actualizan solas, con botón para copiarlas).
-  - **Espacio**: imágenes y volúmenes con su tamaño, y el **logo del lenguaje** de cada imagen (Python, Node,
+  - **Espacio**: imágenes, volúmenes y redes, con un selector para ver una lista a la vez (7 filas y el resto con la rueda). Las imágenes y volúmenes con su tamaño, y el **logo del lenguaje** de cada imagen (Python, Node,
     Go, Rust, Java, .NET, PHP, Ruby, PostgreSQL, MySQL, Redis, MongoDB, Nginx; la ballena de Docker si no se
     reconoce). Se deduce de las variables de la imagen (`PYTHON_VERSION`, `PG_MAJOR`…), así que funciona
     también con imágenes propias. Solo se borra lo que no usa ningún contenedor, con

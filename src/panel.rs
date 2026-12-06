@@ -94,7 +94,9 @@ struct App {
     registros_abajo: bool,
     copiado: Option<Instant>,
     /// Primera fila visible de cada lista con scroll (contenedores, imágenes, volúmenes).
-    inicios: std::cell::Cell<[usize; 3]>,
+    inicios: std::cell::Cell<[usize; 4]>,
+    /// Imágenes, volúmenes o redes en Espacio.
+    seccion: usize,
 }
 
 thread_local! {
@@ -165,7 +167,8 @@ pub fn correr() {
         registros_desplazamiento: 0.0,
         registros_abajo: true,
         copiado: None,
-        inicios: std::cell::Cell::new([0; 3]),
+        inicios: std::cell::Cell::new([0; 4]),
+        seccion: std::env::var("VIGIA_SECCION").ok().and_then(|s| s.parse().ok()).unwrap_or(0),
     };
     let mut app = app;
     // VIGIA_REGISTROS=id: abre los registros de ese contenedor (pruebas).
@@ -501,6 +504,10 @@ impl App {
             Zona::Puerto(puerto) => abrir(&format!("http://localhost:{puerto}")),
             Zona::Entendido => enviar(Accion::Entendido),
             Zona::Lista(_) => {}
+            Zona::Seccion(s) => {
+                self.seccion = s;
+                self.confirmar = None;
+            }
             Zona::Registros(i) => {
                 if let Some(c) = lista.get(i) {
                     let titulo = match &c.proyecto {
@@ -527,7 +534,7 @@ impl App {
                 }
             }
             // Borrar pide dos clics: el primero lo pone en rojo («¿Borrar?») durante unos segundos.
-            Zona::BorrarImagen(i) | Zona::BorrarVolumen(i) => {
+            Zona::BorrarImagen(i) | Zona::BorrarVolumen(i) | Zona::BorrarRed(i) => {
                 if self.confirmar.is_some_and(|(c, t)| c == z && t.elapsed() < CONFIRMAR) {
                     self.confirmar = None;
                     let e = d.espacio.clone().unwrap_or_default();
@@ -535,6 +542,11 @@ impl App {
                         Zona::BorrarImagen(_) => {
                             if let Some(img) = e.imagenes.get(i).filter(|x| !x.en_uso) {
                                 enviar(Accion::BorrarImagen(img.id.clone()));
+                            }
+                        }
+                        Zona::BorrarRed(_) => {
+                            if let Some(r) = e.redes.get(i).filter(|r| !r.en_uso && !r.sistema) {
+                                enviar(Accion::BorrarRed(r.id.clone()));
                             }
                         }
                         _ => {
@@ -619,6 +631,16 @@ impl App {
                     imagen("alpine:latest", "13MB", false, None),
                 ],
                 volumenes: vec![volumen("tienda_datos", "1.2GB", true), volumen("blog_datos", "310MB", true), volumen("cache_pruebas", "88MB", false)],
+                redes: ["tienda_default", "blog_default", "pagos_default", "pruebas_vieja", "bridge", "host", "none"]
+                    .iter()
+                    .map(|n| datos::Red {
+                        id: (*n).into(),
+                        nombre: (*n).into(),
+                        driver: if *n == "host" { "host".into() } else if *n == "none" { "null".into() } else { "bridge".into() },
+                        en_uso: n.ends_with("_default") || *n == "bridge",
+                        sistema: matches!(*n, "bridge" | "host" | "none"),
+                    })
+                    .collect(),
             });
             if std::env::var_os("VIGIA_CAIDA").is_some() {
                 d.caidas = vec![datos::Caida { id: "a1ffff".into(), nombre: "api".into(), proyecto: Some("tienda".into()), codigo: "1".into(), oom: false }];
@@ -700,6 +722,7 @@ impl App {
             sub_notch: self.sub_notch,
             confirmar: self.confirmar.map(|(z, _)| z),
             inicios: &self.inicios,
+            seccion: self.seccion,
         };
         // Pastilla: con Docker apagado, o con Docker abierto en modo compacto.
         let pastilla = !d.docker || (self.compacto && !self.abierto);

@@ -3,7 +3,7 @@
 use crate::config;
 use crate::lenguajes::{self, Lenguaje};
 use crate::sistema;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
@@ -29,6 +29,8 @@ pub enum Accion {
     BorrarImagen(String),
     /// `docker volume rm` (solo sin uso y sin candado).
     BorrarVolumen(String),
+    /// `docker network rm` (solo sin contenedores y que no sea de Docker).
+    BorrarRed(String),
     /// Seguir los registros de un contenedor (id, título); None deja de seguirlos.
     VerRegistros(Option<(String, String)>),
 }
@@ -49,10 +51,21 @@ pub struct Volumen {
     pub en_uso: bool,
 }
 
+#[derive(Clone)]
+pub struct Red {
+    pub id: String,
+    pub nombre: String,
+    pub driver: String,
+    pub en_uso: bool,
+    /// bridge, host y none: son de Docker y no se pueden borrar.
+    pub sistema: bool,
+}
+
 #[derive(Clone, Default)]
 pub struct Espacio {
     pub imagenes: Vec<Imagen>,
     pub volumenes: Vec<Volumen>,
+    pub redes: Vec<Red>,
 }
 
 /// Las últimas líneas de los registros de un contenedor.
@@ -150,7 +163,33 @@ fn leer_espacio() -> Option<Espacio> {
         .map(|x| Volumen { nombre: txt(x, "Name"), tam: txt(x, "Size"), en_uso: txt(x, "Links") != "0" })
         .collect();
     volumenes.sort_by_key(|x| std::cmp::Reverse(bytes(&x.tam)));
-    Some(Espacio { imagenes, volumenes })
+    Some(Espacio { imagenes, volumenes, redes: leer_redes() })
+}
+
+/// Redes y si algún contenedor (aunque esté detenido) está conectado a cada una.
+fn leer_redes() -> Vec<Red> {
+    let usadas: HashSet<String> = sistema::oculto("docker", &["ps", "-a", "--format", "{{.Networks}}"])
+        .map(|o| String::from_utf8_lossy(&o.stdout).split(|c: char| c == ',' || c.is_whitespace()).filter(|s| !s.is_empty()).map(str::to_string).collect())
+        .unwrap_or_default();
+    let Some(o) = sistema::oculto("docker", &["network", "ls", "--format", "{{json .}}"]) else { return vec![] };
+    let mut redes: Vec<Red> = String::from_utf8_lossy(&o.stdout)
+        .lines()
+        .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+        .map(|v| {
+            let txt = |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
+            let nombre = txt("Name");
+            Red {
+                id: txt("ID"),
+                en_uso: usadas.contains(&nombre),
+                sistema: matches!(nombre.as_str(), "bridge" | "host" | "none"),
+                driver: txt("Driver"),
+                nombre,
+            }
+        })
+        .collect();
+    // Las propias primero, las de Docker al final.
+    redes.sort_by(|a, b| (a.sistema, &a.nombre).cmp(&(b.sistema, &b.nombre)));
+    redes
 }
 
 /// Quita los códigos de color de la terminal («\x1b[32m…»).
@@ -374,6 +413,10 @@ pub fn trabajador(datos: Arc<Mutex<Datos>>, rx: Receiver<Accion>, ver_contenedor
                     // El candado se vuelve a mirar aquí, no solo en la interfaz.
                     let cfg: config::Config = config::leer("config.json");
                     (!config::protegido(&cfg, &nombre)).then(|| ("Borrando el volumen", vec!["volume".into(), "rm".into(), nombre]))
+                }
+                Accion::BorrarRed(id) => {
+                    ultimo_espacio = None;
+                    Some(("Borrando la red", vec!["network".into(), "rm".into(), id]))
                 }
                 Accion::VerRegistros(cual) => {
                     registros_de = cual;

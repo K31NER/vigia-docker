@@ -1,55 +1,74 @@
-//! Espacio: imágenes y volúmenes con su tamaño. Solo se borra lo que no usa ningún contenedor, con una
-//! confirmación («¿Borrar?»), y los volúmenes con candado nunca.
+//! Espacio: imágenes, volúmenes y redes, una lista a la vez (selector arriba), 7 filas y el resto con la rueda.
+//! Solo se borra lo que no usa ningún contenedor, con confirmación («¿Borrar?»); los volúmenes con candado y
+//! las redes de Docker, nunca.
 
-use super::{LISTA_IMAGENES, LISTA_VOLUMENES, Vista};
+use super::{LISTA_IMAGENES, LISTA_REDES, LISTA_VOLUMENES, Vista};
 use crate::config;
 use crate::dibujo::{NEGRITA, NORMAL, Pintor};
 use crate::ui::*;
 
+const FILAS: f32 = 7.0;
+
 pub fn dibujar(p: &mut Pintor, t: &mut Toque, v: &Vista, x: f32, w: f32, mut y: f32) -> f32 {
     let Some(e) = &v.d.espacio else {
-        p.texto("Cargando imágenes y volúmenes…", x, y + 10.0, 13.0, NORMAL, GRIS, 0.0);
+        p.texto("Cargando imágenes, volúmenes y redes…", x, y + 10.0, 13.0, NORMAL, GRIS, 0.0);
         return y + 24.0;
     };
     let der = x + w;
     let libre = v.d.trabajando.is_none();
+    let opciones = [
+        (Zona::Seccion(0), format!("Imágenes {}", e.imagenes.len())),
+        (Zona::Seccion(1), format!("Volúmenes {}", e.volumenes.len())),
+        (Zona::Seccion(2), format!("Redes {}", e.redes.len())),
+    ];
+    y = selector(p, t, &opciones, Zona::Seccion(v.seccion), x, w, y, 28.0, 12.0);
 
-    // Cada lista muestra 5 y el resto con la rueda.
-    y = titulo(p, "Imágenes", e.imagenes.len(), x, y);
-    let (desde, hasta, alto) = super::lista_con_scroll(p, t, v, LISTA_IMAGENES, &vec![ALTO; e.imagenes.len()], 5.0 * ALTO, x, w, y);
-    for (i, img) in e.imagenes.iter().enumerate().take(hasta).skip(desde) {
-        let accion = (!img.en_uso && libre).then_some(Zona::BorrarImagen(i));
-        let fy = y + (i - desde) as f32 * ALTO;
-        fila(p, t, v, x, der, fy, None, img.lenguaje, &img.nombre, &img.tam, img.en_uso, accion);
-    }
-    y += alto + 8.0;
-    y = titulo(p, "Volúmenes", e.volumenes.len(), x, y);
-    let (desde, hasta, alto) = super::lista_con_scroll(p, t, v, LISTA_VOLUMENES, &vec![ALTO; e.volumenes.len()], 5.0 * ALTO, x, w, y);
-    for (i, vol) in e.volumenes.iter().enumerate().take(hasta).skip(desde) {
-        let candado = config::protegido(v.cfg, &vol.nombre);
-        let accion = (!vol.en_uso && !candado && libre).then_some(Zona::BorrarVolumen(i));
-        let fy = y + (i - desde) as f32 * ALTO;
-        fila(p, t, v, x, der, fy, Some((Zona::Proteger(i), candado)), None, &vol.nombre, &vol.tam, vol.en_uso, accion);
-    }
-    y += alto;
-    y += 4.0;
-    nota(
-        p,
-        "Solo se borra lo que no usa ningún contenedor. Los volúmenes con candado nunca se borran desde aquí.",
-        GRIS,
-        x,
-        w,
-        y,
-    )
+    let nota_final = match v.seccion {
+        1 => {
+            let (desde, hasta, alto) = super::lista_con_scroll(p, t, v, LISTA_VOLUMENES, &vec![ALTO; e.volumenes.len()], FILAS * ALTO, x, w, y);
+            for (i, vol) in e.volumenes.iter().enumerate().take(hasta).skip(desde) {
+                let candado = config::protegido(v.cfg, &vol.nombre);
+                let accion = (!vol.en_uso && !candado && libre).then_some(Zona::BorrarVolumen(i));
+                let fy = y + (i - desde) as f32 * ALTO;
+                fila(p, t, v, x, der, fy, Inicio::Candado(Zona::Proteger(i), candado), &vol.nombre, &vol.tam, vol.en_uso, accion);
+            }
+            y += alto;
+            "Solo se borran los que no usa ningún contenedor. Los que tienen candado nunca se borran desde aquí."
+        }
+        2 => {
+            let (desde, hasta, alto) = super::lista_con_scroll(p, t, v, LISTA_REDES, &vec![ALTO; e.redes.len()], FILAS * ALTO, x, w, y);
+            for (i, red) in e.redes.iter().enumerate().take(hasta).skip(desde) {
+                let accion = (!red.en_uso && !red.sistema && libre).then_some(Zona::BorrarRed(i));
+                let fy = y + (i - desde) as f32 * ALTO;
+                let etiqueta = if red.sistema { format!("{} · Docker", red.driver) } else { red.driver.clone() };
+                fila(p, t, v, x, der, fy, Inicio::Icono(I_RED), &red.nombre, &etiqueta, red.en_uso, accion);
+            }
+            y += alto;
+            "Solo se borran las que no tienen contenedores conectados. Las de Docker (bridge, host, none) no se borran."
+        }
+        _ => {
+            let (desde, hasta, alto) = super::lista_con_scroll(p, t, v, LISTA_IMAGENES, &vec![ALTO; e.imagenes.len()], FILAS * ALTO, x, w, y);
+            for (i, img) in e.imagenes.iter().enumerate().take(hasta).skip(desde) {
+                let accion = (!img.en_uso && libre).then_some(Zona::BorrarImagen(i));
+                let fy = y + (i - desde) as f32 * ALTO;
+                fila(p, t, v, x, der, fy, Inicio::Logo(img.lenguaje), &img.nombre, &img.tam, img.en_uso, accion);
+            }
+            y += alto;
+            "Solo se borran las que no usa ningún contenedor."
+        }
+    };
+    nota(p, nota_final, GRIS, x, w, y + 6.0)
+}
+
+/// Lo que va al comienzo de la fila.
+enum Inicio {
+    Logo(Option<crate::lenguajes::Lenguaje>),
+    Candado(Zona, bool),
+    Icono(u32),
 }
 
 const ALTO: f32 = 28.0;
 
-fn titulo(p: &mut Pintor, texto: &str, n: usize, x: f32, y: f32) -> f32 {
-    let ancho = p.texto(texto, x, y + 10.0, 13.0, NEGRITA, BLANCO, 0.0);
-    p.texto(&n.to_string(), x + ancho + 8.0, y + 10.0, 12.0, NORMAL, GRIS, 0.0);
-    y + 26.0
-}
 
 /// Una imagen o un volumen: [candado] nombre … tamaño [en uso | borrar].
 #[allow(clippy::too_many_arguments)]
@@ -60,24 +79,26 @@ fn fila(
     x: f32,
     der: f32,
     y: f32,
-    candado: Option<(Zona, bool)>,
-    lenguaje: Option<crate::lenguajes::Lenguaje>,
+    inicio: Inicio,
     nombre: &str,
     tam: &str,
     en_uso: bool,
     borrar: Option<Zona>,
 ) -> f32 {
     let medio = y + 13.0;
-    let mut nx = x + 4.0;
-    if let Some((zona, puesto)) = candado {
-        let encima = t.zona(x, y, 24.0, 26.0, zona);
-        let color = if puesto { AMARILLO } else if encima { BLANCO } else { APAGADO };
-        p.icono(if puesto { I_CANDADO } else { I_SIN_CANDADO }, x + 10.0, medio, 15.0, color);
-        nx = x + 26.0;
-    }
-    if candado.is_none() {
-        nx += insignia(p, lenguaje, nx, medio) + 8.0;
-    }
+    let nx = match inicio {
+        Inicio::Candado(zona, puesto) => {
+            let encima = t.zona(x, y, 24.0, 26.0, zona);
+            let color = if puesto { AMARILLO } else if encima { BLANCO } else { APAGADO };
+            p.icono(if puesto { I_CANDADO } else { I_SIN_CANDADO }, x + 10.0, medio, 15.0, color);
+            x + 26.0
+        }
+        Inicio::Logo(l) => x + 4.0 + insignia(p, l, x + 4.0, medio) + 8.0,
+        Inicio::Icono(i) => {
+            p.icono(i, x + 12.0, medio, 16.0, GRIS);
+            x + 30.0
+        }
+    };
     // A la derecha: la acción (o «en uso») y el tamaño.
     let confirmando = borrar.is_some() && v.confirmar == borrar;
     let ancho_accion = if confirmando { 74.0 } else { 28.0 };

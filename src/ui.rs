@@ -40,6 +40,7 @@ pub const I_CANDADO: u32 = 0xe897;
 pub const I_SIN_CANDADO: u32 = 0xe898;
 pub const I_COPIAR: u32 = 0xe14d;
 pub const I_X: u32 = 0xe5cd;
+pub const I_RED: u32 = 0xeb2f;
 pub const I_NOTCH: u32 = 0xe30b;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -95,6 +96,9 @@ pub enum Zona {
     CerrarRegistros,
     /// Zona de una lista con scroll (solo para la rueda; no se toca).
     Lista(usize),
+    BorrarRed(usize),
+    /// Imágenes, volúmenes o redes dentro de Espacio.
+    Seccion(usize),
 }
 
 #[derive(Clone, Copy)]
@@ -204,24 +208,30 @@ pub fn recortar(p: &Pintor, s: &str, tam: f32, f: u8, ancho: f32) -> String {
 /// Selector de segmentos al estilo iOS.
 pub fn segmentos(p: &mut Pintor, t: &mut Toque, actual: Pestana, x: f32, w: f32, y: f32) -> f32 {
     let opciones = [
-        (Pestana::Resumen, "Resumen"),
-        (Pestana::Contenedores, "Contenedores"),
-        (Pestana::Espacio, "Espacio"),
-        (Pestana::Ajustes, "Ajustes"),
+        (Zona::Pestana(Pestana::Resumen), "Resumen".to_string()),
+        (Zona::Pestana(Pestana::Contenedores), "Contenedores".to_string()),
+        (Zona::Pestana(Pestana::Espacio), "Espacio".to_string()),
+        (Zona::Pestana(Pestana::Ajustes), "Ajustes".to_string()),
     ];
-    p.rect(x, y, w, 32.0, 10.0, BOTON);
+    selector(p, t, &opciones, Zona::Pestana(actual), x, w, y, 32.0, 12.5)
+}
+
+/// Segmentos con cualquier zona: el elegido resaltado. Devuelve dónde termina.
+#[allow(clippy::too_many_arguments)]
+pub fn selector(p: &mut Pintor, t: &mut Toque, opciones: &[(Zona, String)], actual: Zona, x: f32, w: f32, y: f32, alto: f32, tam: f32) -> f32 {
+    p.rect(x, y, w, alto, 10.0, BOTON);
     let ancho = (w - 4.0) / opciones.len() as f32;
-    for (i, (pestana, texto)) in opciones.into_iter().enumerate() {
+    for (i, (zona, texto)) in opciones.iter().enumerate() {
         let sx = x + 2.0 + i as f32 * ancho;
-        let encima = t.zona(sx, y, ancho, 32.0, Zona::Pestana(pestana));
-        let elegida = pestana == actual;
+        let encima = t.zona(sx, y, ancho, alto, *zona);
+        let elegida = *zona == actual;
         if elegida {
-            p.rect(sx, y + 2.0, ancho, 28.0, 8.0, BOTON_ENCIMA);
+            p.rect(sx, y + 2.0, ancho, alto - 4.0, 8.0, BOTON_ENCIMA);
         }
         let color = if elegida || encima { BLANCO } else { GRIS };
-        p.texto(texto, sx + ancho / 2.0, y + 16.0, 12.5, if elegida { NEGRITA } else { NORMAL }, color, 0.5);
+        p.texto(texto, sx + ancho / 2.0, y + alto / 2.0, tam, if elegida { NEGRITA } else { NORMAL }, color, 0.5);
     }
-    y + 42.0
+    y + alto + 10.0
 }
 
 /// Logo del lenguaje (o el genérico de Docker), de 16 puntos y centrado en `cy`. Devuelve su ancho.
