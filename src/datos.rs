@@ -1,6 +1,7 @@
 //! Lo que el notch muestra y las órdenes que manda a Docker. Todo corre en un hilo aparte.
 
 use crate::config;
+use crate::lenguajes::{self, Lenguaje};
 use crate::sistema;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -38,6 +39,7 @@ pub struct Imagen {
     pub nombre: String,
     pub tam: String,
     pub en_uso: bool,
+    pub lenguaje: Option<Lenguaje>,
 }
 
 #[derive(Clone)]
@@ -80,6 +82,7 @@ pub struct Contenedor {
     pub estado: &'static str,
     /// Puertos publicados en el equipo (se abren en el navegador).
     pub puertos: Vec<u16>,
+    pub lenguaje: Option<Lenguaje>,
 }
 
 #[derive(Default, Clone)]
@@ -125,10 +128,23 @@ fn leer_espacio() -> Option<Espacio> {
             } else {
                 format!("{repo}:{tag}")
             };
-            Imagen { id, nombre, tam: txt(i, "Size"), en_uso: txt(i, "Containers") != "0" }
+            Imagen { id, nombre, tam: txt(i, "Size"), en_uso: txt(i, "Containers") != "0", lenguaje: None }
         })
         .collect();
     imagenes.sort_by_key(|i| std::cmp::Reverse(bytes(&i.tam)));
+    // El lenguaje de todas las imágenes en una sola consulta.
+    let mut args = vec!["image", "inspect", "--format", "{{.Id}}|{{index .RepoTags 0}}|{{json .Config.Env}}"];
+    let ids: Vec<String> = imagenes.iter().map(|i| i.id.trim_start_matches("sha256:").to_string()).collect();
+    args.extend(ids.iter().map(String::as_str));
+    if !ids.is_empty() {
+        let entornos = lenguajes::entornos(&args);
+        for img in &mut imagenes {
+            let corto = img.id.trim_start_matches("sha256:");
+            if let Some((_, _, env)) = entornos.iter().find(|(id, _, _)| !corto.is_empty() && id.starts_with(corto)) {
+                img.lenguaje = lenguajes::detectar(&img.nombre, env);
+            }
+        }
+    }
     let mut volumenes: Vec<Volumen> = lista("Volumes")
         .iter()
         .map(|x| Volumen { nombre: txt(x, "Name"), tam: txt(x, "Size"), en_uso: txt(x, "Links") != "0" })
@@ -238,6 +254,7 @@ fn leer_contenedores() -> Option<Vec<Contenedor>> {
                 activo: txt("State") == "running",
                 estado: estado(&txt("State")),
                 puertos: puertos(&txt("Ports")),
+                lenguaje: None,
             }
         })
         .collect();
@@ -259,6 +276,8 @@ pub fn trabajador(datos: Arc<Mutex<Datos>>, rx: Receiver<Accion>, ver_contenedor
     let mut ultimo_espacio: Option<Instant> = None;
     // Contenedor cuyos registros se siguen (se releen cada vuelta mientras la ventana está abierta).
     let mut registros_de: Option<(String, String)> = None;
+    // Lenguaje de cada contenedor (id corto → lenguaje): se consulta una vez por contenedor nuevo.
+    let mut lenguaje_de: std::collections::HashMap<String, Option<Lenguaje>> = std::collections::HashMap::new();
     let cambiar = |f: &dyn Fn(&mut Datos)| {
         if let Ok(mut d) = datos.lock() {
             f(&mut d);
@@ -415,8 +434,21 @@ pub fn trabajador(datos: Arc<Mutex<Datos>>, rx: Receiver<Accion>, ver_contenedor
             ultimo_espacio = None;
         }
         if docker && ver_contenedores.load(Ordering::Relaxed)
-            && let Some(lista) = leer_contenedores()
+            && let Some(mut lista) = leer_contenedores()
         {
+            let nuevos: Vec<String> = lista.iter().filter(|c| !lenguaje_de.contains_key(&c.id)).map(|c| c.id.clone()).collect();
+            if !nuevos.is_empty() {
+                let mut args = vec!["inspect", "--format", "{{.Id}}|{{.Config.Image}}|{{json .Config.Env}}"];
+                args.extend(nuevos.iter().map(String::as_str));
+                let entornos = lenguajes::entornos(&args);
+                for id in nuevos {
+                    let l = entornos.iter().find(|(largo, _, _)| largo.starts_with(&id)).and_then(|(_, img, env)| lenguajes::detectar(img, env));
+                    lenguaje_de.insert(id, l);
+                }
+            }
+            for c in &mut lista {
+                c.lenguaje = lenguaje_de.get(&c.id).copied().flatten();
+            }
             cambiar(&|d| d.contenedores = Some(lista.clone()));
         }
         if docker && ultima_medida.is_none_or(|t| t.elapsed() > Duration::from_secs(600)) && sistema::motor_listo() {

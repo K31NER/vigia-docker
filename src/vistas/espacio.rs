@@ -1,7 +1,7 @@
 //! Espacio: imágenes y volúmenes con su tamaño. Solo se borra lo que no usa ningún contenedor, con una
 //! confirmación («¿Borrar?»), y los volúmenes con candado nunca.
 
-use super::Vista;
+use super::{LISTA_IMAGENES, LISTA_VOLUMENES, Vista};
 use crate::config;
 use crate::dibujo::{NEGRITA, NORMAL, Pintor};
 use crate::ui::*;
@@ -14,18 +14,24 @@ pub fn dibujar(p: &mut Pintor, t: &mut Toque, v: &Vista, x: f32, w: f32, mut y: 
     let der = x + w;
     let libre = v.d.trabajando.is_none();
 
+    // Cada lista muestra 5 y el resto con la rueda.
     y = titulo(p, "Imágenes", e.imagenes.len(), x, y);
-    for (i, img) in e.imagenes.iter().enumerate() {
+    let (desde, hasta, alto) = super::lista_con_scroll(p, t, v, LISTA_IMAGENES, &vec![ALTO; e.imagenes.len()], 5.0 * ALTO, x, w, y);
+    for (i, img) in e.imagenes.iter().enumerate().take(hasta).skip(desde) {
         let accion = (!img.en_uso && libre).then_some(Zona::BorrarImagen(i));
-        y = fila(p, t, v, x, der, y, None, &img.nombre, &img.tam, img.en_uso, accion);
+        let fy = y + (i - desde) as f32 * ALTO;
+        fila(p, t, v, x, der, fy, None, img.lenguaje, &img.nombre, &img.tam, img.en_uso, accion);
     }
-    y += 8.0;
+    y += alto + 8.0;
     y = titulo(p, "Volúmenes", e.volumenes.len(), x, y);
-    for (i, vol) in e.volumenes.iter().enumerate() {
+    let (desde, hasta, alto) = super::lista_con_scroll(p, t, v, LISTA_VOLUMENES, &vec![ALTO; e.volumenes.len()], 5.0 * ALTO, x, w, y);
+    for (i, vol) in e.volumenes.iter().enumerate().take(hasta).skip(desde) {
         let candado = config::protegido(v.cfg, &vol.nombre);
         let accion = (!vol.en_uso && !candado && libre).then_some(Zona::BorrarVolumen(i));
-        y = fila(p, t, v, x, der, y, Some((Zona::Proteger(i), candado)), &vol.nombre, &vol.tam, vol.en_uso, accion);
+        let fy = y + (i - desde) as f32 * ALTO;
+        fila(p, t, v, x, der, fy, Some((Zona::Proteger(i), candado)), None, &vol.nombre, &vol.tam, vol.en_uso, accion);
     }
+    y += alto;
     y += 4.0;
     nota(
         p,
@@ -36,6 +42,8 @@ pub fn dibujar(p: &mut Pintor, t: &mut Toque, v: &Vista, x: f32, w: f32, mut y: 
         y,
     )
 }
+
+const ALTO: f32 = 28.0;
 
 fn titulo(p: &mut Pintor, texto: &str, n: usize, x: f32, y: f32) -> f32 {
     let ancho = p.texto(texto, x, y + 10.0, 13.0, NEGRITA, BLANCO, 0.0);
@@ -53,6 +61,7 @@ fn fila(
     der: f32,
     y: f32,
     candado: Option<(Zona, bool)>,
+    lenguaje: Option<crate::lenguajes::Lenguaje>,
     nombre: &str,
     tam: &str,
     en_uso: bool,
@@ -65,6 +74,9 @@ fn fila(
         let color = if puesto { AMARILLO } else if encima { BLANCO } else { APAGADO };
         p.icono(if puesto { I_CANDADO } else { I_SIN_CANDADO }, x + 10.0, medio, 15.0, color);
         nx = x + 26.0;
+    }
+    if candado.is_none() {
+        nx += insignia(p, lenguaje, nx, medio) + 8.0;
     }
     // A la derecha: la acción (o «en uso») y el tamaño.
     let confirmando = borrar.is_some() && v.confirmar == borrar;
@@ -86,5 +98,5 @@ fn fila(
     let ancho_tam = p.texto(tam, fin, medio, 12.5, NORMAL, GRIS, 1.0);
     let nombre = recortar(p, nombre, 13.0, NORMAL, fin - ancho_tam - 10.0 - nx);
     p.texto(&nombre, nx, medio, 13.0, NORMAL, BLANCO, 0.0);
-    y + 28.0
+    y + ALTO
 }

@@ -13,7 +13,9 @@ pub const MONO: u8 = 3;
 const K: f32 = 0.552_284_8;
 
 pub struct Fuentes {
-    fuentes: [FontVec; 4],
+    fuentes: [FontVec; 3],
+    /// Consolas: solo la usa la ventana de registros, así que se carga la primera vez que se abre.
+    mono: std::sync::OnceLock<FontVec>,
     cache: HashMap<(u8, u16), Option<Path>>,
 }
 
@@ -23,16 +25,25 @@ impl Fuentes {
         let iconos = FontVec::try_from_vec(include_bytes!("../assets/MaterialIconsRound-Regular.otf").to_vec()).expect("iconos");
         let normal = sistema("segoeui.ttf").expect("Segoe UI");
         let negrita = sistema("seguisb.ttf").or_else(|| sistema("segoeuib.ttf")).expect("Segoe UI Semibold");
-        let mono = sistema("consola.ttf").or_else(|| sistema("cour.ttf")).or_else(|| sistema("segoeui.ttf")).expect("Consolas");
-        Self { fuentes: [normal, negrita, iconos, mono], cache: HashMap::new() }
+        Self { fuentes: [normal, negrita, iconos], mono: std::sync::OnceLock::new(), cache: HashMap::new() }
+    }
+
+    fn fuente(&self, f: u8) -> &FontVec {
+        if f != MONO {
+            return &self.fuentes[f as usize];
+        }
+        self.mono.get_or_init(|| {
+            let leer = |n: &str| FontVec::try_from_vec(std::fs::read(format!(r"C:\Windows\Fonts\{n}")).unwrap_or_default()).ok();
+            leer("consola.ttf").or_else(|| leer("cour.ttf")).or_else(|| leer("segoeui.ttf")).expect("fuente para los registros")
+        })
     }
 
     fn escala(&self, f: u8, tam: f32) -> f32 {
-        tam / self.fuentes[f as usize].units_per_em().unwrap_or(1000.0)
+        tam / self.fuente(f).units_per_em().unwrap_or(1000.0)
     }
 
     pub fn ancho(&self, f: u8, tam: f32, s: &str) -> f32 {
-        let ft = &self.fuentes[f as usize];
+        let ft = &self.fuente(f);
         let k = self.escala(f, tam);
         let mut w = 0.0;
         let mut previo: Option<GlyphId> = None;
@@ -52,7 +63,7 @@ impl Fuentes {
         if let Some(p) = self.cache.get(&(f, id.0)) {
             return p.clone();
         }
-        let camino = self.fuentes[f as usize].outline(id).and_then(|o| {
+        let camino = self.fuente(f).outline(id).and_then(|o| {
             let mut pb = PathBuilder::new();
             let mut fin: Option<Point> = None;
             for c in &o.curves {
@@ -194,7 +205,7 @@ impl Pintor<'_> {
         let pintura = self.pintura(c);
         let mut previo: Option<GlyphId> = None;
         for ch in s.chars() {
-            let ft = &self.fuentes.fuentes[f as usize];
+            let ft = self.fuentes.fuente(f);
             let id = ft.glyph_id(ch);
             if let Some(p) = previo {
                 gx += ft.kern_unscaled(p, id) * k;
@@ -219,6 +230,16 @@ impl Pintor<'_> {
         let pintura = PixmapPaint { opacity: self.alfa.clamp(0.0, 1.0), quality: FilterQuality::Bicubic, ..Default::default() };
         if let Some(l) = self.lienzo.as_deref_mut() {
             l.draw_pixmap(0, 0, img.as_ref(), &pintura, t, self.mascara);
+        }
+    }
+
+    /// Un trazo dibujado en una caja de 24×24, escalado a `tam` con la esquina en (x, y).
+    pub fn logo(&mut self, camino: &Path, x: f32, y: f32, tam: f32, c: Rgba) {
+        let k = tam / 24.0 * self.escala;
+        let (p, m) = (self.pintura(c), self.mascara);
+        let t = Transform::from_row(k, 0.0, 0.0, k, x * self.escala, y * self.escala);
+        if let Some(l) = self.lienzo.as_deref_mut() {
+            l.fill_path(camino, &p, FillRule::Winding, t, m);
         }
     }
 

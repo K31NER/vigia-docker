@@ -27,6 +27,55 @@ pub struct Vista<'a> {
     pub sub_notch: bool,
     /// Botón de borrar esperando la confirmación.
     pub confirmar: Option<Zona>,
+    /// Primera fila visible de cada lista con scroll; la vista la ajusta si se pasa del final.
+    pub inicios: &'a std::cell::Cell<[usize; 3]>,
+}
+
+pub const LISTA_CONTENEDORES: usize = 0;
+pub const LISTA_IMAGENES: usize = 1;
+pub const LISTA_VOLUMENES: usize = 2;
+
+/// Una lista que muestra solo lo que cabe en `alto_max` y se recorre con la rueda, fila a fila.
+/// Devuelve (primera, última+1, alto usado). Deja la zona `Lista` para la rueda y una barrita a la derecha.
+#[allow(clippy::too_many_arguments)]
+pub fn lista_con_scroll(
+    p: &mut Pintor,
+    t: &mut Toque,
+    v: &Vista,
+    cual: usize,
+    alturas: &[f32],
+    alto_max: f32,
+    x: f32,
+    w: f32,
+    y: f32,
+) -> (usize, usize, f32) {
+    let n = alturas.len();
+    // La última primera fila posible: desde ahí hasta el final cabe todo.
+    let mut maximo = n;
+    let mut suma = 0.0;
+    while maximo > 0 && suma + alturas[maximo - 1] <= alto_max + 0.5 {
+        maximo -= 1;
+        suma += alturas[maximo];
+    }
+    let mut inicios = v.inicios.get();
+    let desde = inicios[cual].min(maximo);
+    inicios[cual] = desde;
+    v.inicios.set(inicios);
+    let (mut hasta, mut alto) = (desde, 0.0);
+    while hasta < n && alto + alturas[hasta] <= alto_max + 0.5 {
+        alto += alturas[hasta];
+        hasta += 1;
+    }
+    // Primero la zona de la rueda: las filas se agregan después y quedan encima para los clics.
+    t.zonas.push((Caja { x, y, w: w + 16.0, h: alto }, Zona::Lista(cual)));
+    if desde > 0 || hasta < n {
+        let (bx, pista) = (x + w + 9.0, alto - 6.0);
+        p.rect(bx, y + 3.0, 3.0, pista, 1.5, [58, 58, 60, 160]);
+        let visible = (hasta - desde) as f32 / n as f32;
+        let inicio = desde as f32 / n as f32;
+        p.rect(bx, y + 3.0 + pista * inicio, 3.0, (pista * visible).max(12.0), 1.5, GRIS);
+    }
+    (desde, hasta, alto)
 }
 
 pub const ALTO_FILA: f32 = 46.0;

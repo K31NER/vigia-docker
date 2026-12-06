@@ -93,6 +93,8 @@ pub enum Zona {
     Proteger(usize),
     Copiar,
     CerrarRegistros,
+    /// Zona de una lista con scroll (solo para la rueda; no se toca).
+    Lista(usize),
 }
 
 #[derive(Clone, Copy)]
@@ -220,4 +222,14 @@ pub fn segmentos(p: &mut Pintor, t: &mut Toque, actual: Pestana, x: f32, w: f32,
         p.texto(texto, sx + ancho / 2.0, y + 16.0, 12.5, if elegida { NEGRITA } else { NORMAL }, color, 0.5);
     }
     y + 42.0
+}
+
+/// Logo del lenguaje (o el genérico de Docker), de 16 puntos y centrado en `cy`. Devuelve su ancho.
+pub fn insignia(p: &mut Pintor, l: Option<crate::lenguajes::Lenguaje>, x: f32, cy: f32) -> f32 {
+    const TAM: f32 = 16.0;
+    match crate::lenguajes::logo(l) {
+        Some((camino, color)) => p.logo(camino, x, cy - TAM / 2.0, TAM, color),
+        None => p.icono(I_IMAGENES, x + TAM / 2.0, cy, TAM, GRIS),
+    }
+    TAM
 }

@@ -93,6 +93,8 @@ struct App {
     /// Pegados al final (como `tail -f`) hasta que se sube con la rueda.
     registros_abajo: bool,
     copiado: Option<Instant>,
+    /// Primera fila visible de cada lista con scroll (contenedores, imágenes, volúmenes).
+    inicios: std::cell::Cell<[usize; 3]>,
 }
 
 thread_local! {
@@ -163,6 +165,7 @@ pub fn correr() {
         registros_desplazamiento: 0.0,
         registros_abajo: true,
         copiado: None,
+        inicios: std::cell::Cell::new([0; 3]),
     };
     let mut app = app;
     // VIGIA_REGISTROS=id: abre los registros de ese contenedor (pruebas).
@@ -296,9 +299,19 @@ unsafe extern "system" fn procedimiento(hwnd: HWND, msg: u32, wp: WPARAM, lp: LP
         }
         WM_MOUSEWHEEL => {
             let pasos = ((wp >> 16) & 0xffff) as i16 as f32 / 120.0;
+            // La rueda trae el punto en coordenadas de pantalla.
+            let mut punto = POINT { x: (lp & 0xffff) as i16 as i32, y: ((lp >> 16) & 0xffff) as i16 as i32 };
+            unsafe { ScreenToClient(hwnd, &mut punto) };
             con_app(|a| {
                 if a.abierto {
-                    a.desplazamiento -= pasos * 48.0;
+                    // Sobre una lista: se mueve la lista, fila a fila; si no, la tarjeta.
+                    if let Some(i) = a.lista(punto.x as f32 / a.escala, punto.y as f32 / a.escala) {
+                        let mut inicios = a.inicios.get();
+                        inicios[i] = (inicios[i] as i64 - pasos.round() as i64).max(0) as usize;
+                        a.inicios.set(inicios);
+                    } else {
+                        a.desplazamiento -= pasos * 48.0;
+                    }
                     a.pintar(hwnd);
                 }
             });
@@ -360,8 +373,16 @@ fn cuerpo(p: &mut Pintor, t: &mut Toque, v: &Vista, pestana: Pestana, x: f32, w:
 
 impl App {
     fn zona(&self, x: f32, y: f32) -> Option<Zona> {
-        // Las últimas en agregarse están encima.
-        self.zonas.iter().rev().find(|(c, _)| c.tiene(x, y)).map(|(_, z)| *z)
+        // Las últimas en agregarse están encima. Las zonas de las listas solo sirven a la rueda.
+        self.zonas.iter().rev().find(|(c, z)| c.tiene(x, y) && !matches!(z, Zona::Lista(_))).map(|(_, z)| *z)
+    }
+
+    /// La lista con scroll bajo el punto (para la rueda).
+    fn lista(&self, x: f32, y: f32) -> Option<usize> {
+        self.zonas.iter().rev().find_map(|(c, z)| match z {
+            Zona::Lista(i) if c.tiene(x, y) => Some(*i),
+            _ => None,
+        })
     }
 
     fn guardar_cfg(&self) {
@@ -479,6 +500,7 @@ impl App {
             }
             Zona::Puerto(puerto) => abrir(&format!("http://localhost:{puerto}")),
             Zona::Entendido => enviar(Accion::Entendido),
+            Zona::Lista(_) => {}
             Zona::Registros(i) => {
                 if let Some(c) = lista.get(i) {
                     let titulo = match &c.proyecto {
@@ -556,15 +578,48 @@ impl App {
             (d.ram, d.ram_total, d.cpu) = (g(3.1), g(16.0), 14.0);
             (d.usado, d.cache, d.imagenes) = (Some(g(4.6)), Some(g(1.8)), Some(g(0.9)));
             d.vhdx = Some(g(8.4));
-            let c = |id: &str, n: &str, activo: bool, puertos: Vec<u16>| datos::Contenedor {
-                id: id.into(),
-                nombre: n.into(),
-                proyecto: Some("tienda".into()),
-                activo,
-                estado: if activo { "Activo" } else { "Detenido" },
-                puertos,
-            };
-            d.contenedores = Some(vec![c("a1", "api", false, vec![]), c("b2", "db", true, vec![5432]), c("c3", "web", true, vec![3000, 8080])]);
+            // 15 proyectos pequeños con 3 contenedores cada uno (para probar el scroll).
+            use crate::lenguajes::Lenguaje as L;
+            let mut lista = vec![];
+            let proyectos = ["tienda", "blog", "pagos", "chat", "agenda", "inventario", "notas", "fotos", "encuestas", "mapas", "foro", "cursos", "citas", "reportes", "correo"];
+            let servicios = [("api", L::Python, vec![8000]), ("web", L::Node, vec![3000]), ("db", L::Postgres, vec![5432])];
+            for (pi, pr) in proyectos.iter().enumerate() {
+                for (si, (n, l, pu)) in servicios.iter().enumerate() {
+                    let activo = !(pi == 0 && si == 0);
+                    lista.push(datos::Contenedor {
+                        id: format!("{pi:02}{si}"),
+                        nombre: (*n).into(),
+                        proyecto: Some((*pr).into()),
+                        activo,
+                        estado: if activo { "Activo" } else { "Detenido" },
+                        puertos: if activo { pu.iter().map(|p| p + pi as u16).collect() } else { vec![] },
+                        lenguaje: Some(*l),
+                    });
+                }
+            }
+            d.contenedores = Some(lista);
+            let imagen = |n: &str, t: &str, uso: bool, l: Option<L>| datos::Imagen { id: n.into(), nombre: n.into(), tam: t.into(), en_uso: uso, lenguaje: l };
+            let volumen = |n: &str, t: &str, uso: bool| datos::Volumen { nombre: n.into(), tam: t.into(), en_uso: uso };
+            d.espacio = Some(datos::Espacio {
+                imagenes: vec![
+                    imagen("tienda-api:latest", "612MB", true, Some(L::Python)),
+                    imagen("blog-web:latest", "488MB", true, Some(L::Node)),
+                    imagen("postgres:16-alpine", "420MB", true, Some(L::Postgres)),
+                    imagen("pagos-api:latest", "398MB", true, Some(L::Go)),
+                    imagen("chat-web:latest", "341MB", false, Some(L::Node)),
+                    imagen("redis:7-alpine", "61MB", true, Some(L::Redis)),
+                    imagen("motor:latest", "38MB", false, Some(L::Rust)),
+                    imagen("pedidos-api:latest", "301MB", true, Some(L::Java)),
+                    imagen("facturas-api:latest", "212MB", true, Some(L::Dotnet)),
+                    imagen("portal:latest", "180MB", true, Some(L::Php)),
+                    imagen("panel-admin:latest", "160MB", true, Some(L::Ruby)),
+                    imagen("mysql:8", "150MB", true, Some(L::Mysql)),
+                    imagen("mongo:7", "140MB", true, Some(L::Mongo)),
+                    imagen("nginx:alpine", "52MB", true, Some(L::Nginx)),
+                    imagen("alpine:latest", "13MB", false, None),
+                ],
+                volumenes: vec![volumen("tienda_datos", "1.2GB", true), volumen("blog_datos", "310MB", true), volumen("cache_pruebas", "88MB", false)],
+            });
             if std::env::var_os("VIGIA_CAIDA").is_some() {
                 d.caidas = vec![datos::Caida { id: "a1ffff".into(), nombre: "api".into(), proyecto: Some("tienda".into()), codigo: "1".into(), oom: false }];
             }
@@ -644,6 +699,7 @@ impl App {
             expandidos: &self.expandidos,
             sub_notch: self.sub_notch,
             confirmar: self.confirmar.map(|(z, _)| z),
+            inicios: &self.inicios,
         };
         // Pastilla: con Docker apagado, o con Docker abierto en modo compacto.
         let pastilla = !d.docker || (self.compacto && !self.abierto);

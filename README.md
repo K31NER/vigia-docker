@@ -26,13 +26,18 @@ disco virtual de Docker en WSL (`docker_data.vhdx`) crece pero nunca se encoge s
   - **Contenedores**: agrupados por proyecto de compose; iniciar, detener o reiniciar un contenedor o el
     grupo entero. Los puertos publicados se abren en el navegador con un clic, y cada contenedor tiene sus
     **registros** en una ventana flotante (últimas 200 líneas, se actualizan solas, con botón para copiarlas).
-  - **Espacio**: imágenes y volúmenes con su tamaño. Solo se borra lo que no usa ningún contenedor, con
+  - **Espacio**: imágenes y volúmenes con su tamaño, y el **logo del lenguaje** de cada imagen (Python, Node,
+    Go, Rust, Java, .NET, PHP, Ruby, PostgreSQL, MySQL, Redis, MongoDB, Nginx; la ballena de Docker si no se
+    reconoce). Se deduce de las variables de la imagen (`PYTHON_VERSION`, `PG_MAJOR`…), así que funciona
+    también con imágenes propias. Solo se borra lo que no usa ningún contenedor, con
     doble clic de confirmación; los volúmenes con **candado** (nombre exacto o prefijo con `*`, por ejemplo
     `miproyecto_*`) nunca se borran desde aquí.
   - **Ajustes**: el tope, el margen de respaldo, reiniciar para compactar, compactar al cerrar Docker,
     **Notch ›** (modo pastilla y tiempo de vuelta) y ocultar.
 - **Compacta solo al cerrar Docker** si hay espacio que recuperar: antes hace `fstrim` dentro de Docker para
   que la compactación recupere de verdad.
+- **Listas de 5 con scroll**: contenedores, imágenes y volúmenes muestran 5 filas y el resto se recorre con la
+  rueda, con una barrita de posición; el notch no crece aunque haya 15 proyectos.
 - **Avisa si un contenedor se cae**: si termina con error o sin memoria (no cuando lo detienes tú), la pastilla
   se pone en ámbar con su nombre. Escucha los eventos de Docker por su tubería, sin preguntar cada pocos segundos.
 - **Historial de compactaciones** en el resumen: un mini gráfico del antes y el después.
@@ -93,6 +98,7 @@ La compactación corre como administrador sin preguntar (tarea programada), así
 ## Créditos
 
 - Ballena del ícono: [Kubai Icons](https://github.com/kubai087/kubai-icons) (MIT).
+- Logos de los lenguajes: [Simple Icons](https://simpleicons.org) (CC0 1.0). Las marcas pertenecen a sus dueños.
 - Íconos de los indicadores: [Material Icons](https://github.com/google/material-design-icons) de Google (Apache 2.0).
 
 ## Licencia
