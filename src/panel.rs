@@ -4,17 +4,17 @@
 
 use crate::config::{self, Config, Estado};
 use crate::datos::{self, Accion, Datos};
-use crate::dibujo::{Fuentes, Pintor, notch};
+use crate::dibujo::{Fuentes, Pintor, borde_notch, notch};
 use crate::sistema;
 use crate::ui::*;
-use crate::vistas::{self, ALTO_FILA, ANCHO_FILA, Vista, dormido};
+use crate::vistas::{self, ALTO_FILA, ANCHO_FILA, Vista, dialogo, dormido};
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tiny_skia::{FillRule, Mask, Paint, Pixmap, Transform};
+use tiny_skia::{FillRule, IntSize, Mask, Paint, Pixmap, Stroke, Transform};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, SIZE, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -31,6 +31,9 @@ const CUERPO: f32 = ALTO_FILA + 46.0;
 
 const WM_DATOS: u32 = WM_APP + 1;
 const RELOJ: usize = 1;
+const RELOJ_CUENTA: usize = 2;
+/// Aviso antes de reiniciar Docker para compactar.
+const ESPERA_REINICIO: Duration = Duration::from_secs(60);
 static VENTANA: AtomicIsize = AtomicIsize::new(0);
 
 struct App {
@@ -56,6 +59,16 @@ struct App {
     zonas: Zonas,
     siguiendo: bool,
     tope_avisado: bool,
+    /// Cuándo se reinicia Docker para compactar (cuenta atrás en marcha).
+    reinicio_en: Option<Instant>,
+    /// Cancelado por el usuario: no vuelve a avisar hasta que el disco baje del umbral.
+    reinicio_cancelado: bool,
+    icono: Pixmap,
+    /// Ventana de aviso en el centro de la pantalla (0 = cerrada).
+    dialogo: isize,
+    dialogo_zonas: Zonas,
+    dialogo_encima: Option<Zona>,
+    dialogo_siguiendo: bool,
 }
 
 thread_local! {
@@ -105,6 +118,14 @@ pub fn correr() {
         zonas: vec![],
         siguiendo: false,
         tope_avisado: false,
+        reinicio_en: None,
+        reinicio_cancelado: false,
+        icono: Pixmap::from_vec(include_bytes!("../assets/icono-128.rgba").to_vec(), IntSize::from_wh(128, 128).expect("tamaño"))
+            .expect("ícono"),
+        dialogo: 0,
+        dialogo_zonas: vec![],
+        dialogo_encima: None,
+        dialogo_siguiendo: false,
     };
     APP.with(|a| *a.borrow_mut() = Some(app));
 
@@ -124,6 +145,8 @@ pub fn correr() {
             lpszClassName: clase.as_ptr(),
         };
         RegisterClassW(&wc);
+        let clase_dialogo: Vec<u16> = "VigiaDockerDialogo\0".encode_utf16().collect();
+        RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(procedimiento_dialogo), lpszClassName: clase_dialogo.as_ptr(), ..wc });
         let titulo: Vec<u16> = "Vigía Docker\0".encode_utf16().collect();
         let hwnd = CreateWindowExW(
             WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
@@ -310,6 +333,31 @@ impl App {
             Zona::Imagenes => enviar(Accion::LimpiarImagenes),
             Zona::Compactar => enviar(Accion::CerrarYCompactar),
             Zona::Encender => enviar(Accion::Encender),
+            Zona::Cancelar => {
+                self.reinicio_en = None;
+                self.reinicio_cancelado = true;
+                unsafe { KillTimer(hwnd, RELOJ_CUENTA) };
+            }
+            Zona::CompactarYa => {
+                self.reinicio_en = None;
+                unsafe { KillTimer(hwnd, RELOJ_CUENTA) };
+                self.reiniciar_y_compactar();
+            }
+            Zona::MargenMenos => {
+                self.cfg.margen_gb = (self.cfg.margen_gb - 1.0).max(1.0);
+                self.guardar_cfg();
+            }
+            Zona::MargenMas => {
+                self.cfg.margen_gb = (self.cfg.margen_gb + 1.0).min(100.0);
+                self.guardar_cfg();
+            }
+            Zona::ReinicioAuto => {
+                self.cfg.reinicio_auto = !self.cfg.reinicio_auto;
+                if !self.cfg.reinicio_auto {
+                    self.reinicio_en = None;
+                }
+                self.guardar_cfg();
+            }
             Zona::Ocultar => std::process::exit(10),
         }
         self.pintar(hwnd);
@@ -326,13 +374,38 @@ impl App {
             self.estado_leido = Instant::now();
         }
         let tope = (self.cfg.tope_gb * sistema::GB) as u64;
-        let pasado = d.docker && d.vhdx.is_some_and(|v| v > tope);
-        // Al pasarse del tope se abre sola una vez para avisar.
-        if pasado && !self.tope_avisado {
+        let pasado = (d.docker && d.vhdx.is_some_and(|v| v > tope)) || std::env::var_os("VIGIA_ROJO").is_some();
+        // VIGIA_CUENTA: simula estar sobre el umbral (con VIGIA_VOLCAR la orden final solo se anota).
+        let umbral = ((self.cfg.tope_gb + self.cfg.margen_gb) * sistema::GB) as u64;
+        let sobre_umbral = (d.docker && d.vhdx.is_some_and(|v| v > umbral)) || std::env::var_os("VIGIA_CUENTA").is_some();
+        // Al pasarse del tope se abre sola una vez para avisar (si ya pasó el margen, avisa la ventana).
+        if pasado && !sobre_umbral && !self.tope_avisado {
             self.tope_avisado = true;
             self.abierto = true;
             self.pestana = Pestana::Resumen;
         }
+        // Pasó tope + margen: cuenta atrás en una ventana aparte (se puede cancelar); el notch queda cerrado.
+        if !sobre_umbral {
+            self.reinicio_cancelado = false;
+        }
+        let puede = self.cfg.reinicio_auto && d.trabajando.is_none() && (d.tarea == Some(true) || std::env::var_os("VIGIA_CUENTA").is_some());
+        if sobre_umbral && puede && !self.reinicio_cancelado && self.reinicio_en.is_none() {
+            self.reinicio_en = Some(Instant::now() + ESPERA_REINICIO);
+            self.abierto = false;
+            unsafe { SetTimer(hwnd, RELOJ_CUENTA, 1000, None) };
+        }
+        if self.reinicio_en.is_some() && (!sobre_umbral || !self.cfg.reinicio_auto) {
+            self.reinicio_en = None;
+            unsafe { KillTimer(hwnd, RELOJ_CUENTA) };
+        }
+        if let Some(t) = self.reinicio_en
+            && Instant::now() >= t
+        {
+            self.reinicio_en = None;
+            unsafe { KillTimer(hwnd, RELOJ_CUENTA) };
+            self.reiniciar_y_compactar();
+        }
+
         // La lista de contenedores solo se pide mientras se ve.
         let ver = self.abierto && d.docker && self.pestana == Pestana::Contenedores;
         if ver && !self.ver_contenedores.swap(true, Ordering::Relaxed) {
@@ -391,6 +464,15 @@ impl App {
         negro.set_color_rgba8(NEGRO[0], NEGRO[1], NEGRO[2], NEGRO[3]);
         lienzo.fill_path(&forma, &negro, FillRule::Winding, Transform::from_scale(e, e), None);
         mascara.fill_path(&forma, FillRule::Winding, true, Transform::from_scale(e, e));
+        if pasado {
+            // Crítico: contorno rojo por el borde del notch (la máscara deja solo la mitad de adentro).
+            let mut rojo = Paint::default();
+            rojo.anti_alias = true;
+            rojo.set_color_rgba8(ROJO[0], ROJO[1], ROJO[2], 255);
+            let borde = borde_notch(FILETE, self.ancho, self.alto, if d.docker { 24.0 } else { 16.0 });
+            let trazo = Stroke { width: 4.0, ..Default::default() };
+            lienzo.stroke_path(&borde, &rojo, &trazo, Transform::from_scale(e, e), Some(&mascara));
+        }
 
         let x0 = FILETE;
         let mut zonas: Zonas = vec![(Caja { x: x0, y: 0.0, w: self.ancho, h: cerrada.1 }, Zona::Fila)];
@@ -430,12 +512,146 @@ impl App {
             let n = format!("{}x{}.rgba", lienzo.width(), lienzo.height());
             let _ = std::fs::write(std::path::Path::new(&c).join(n), lienzo.data());
         }
-        presentar(hwnd, &lienzo, self.pantalla.0);
+        let x = (self.pantalla.0 - lienzo.width() as i32) / 2;
+        presentar(hwnd, &lienzo, (x, 0));
+        if self.reinicio_en.is_some() {
+            self.pintar_dialogo();
+        } else {
+            self.cerrar_dialogo();
+        }
+    }
+
+    /// Abre (si hace falta) y dibuja la ventana de aviso en el centro de la pantalla.
+    fn pintar_dialogo(&mut self) {
+        let Some(fin) = self.reinicio_en else { return };
+        if self.dialogo == 0 {
+            unsafe {
+                let clase: Vec<u16> = "VigiaDockerDialogo\0".encode_utf16().collect();
+                let titulo: Vec<u16> = "Vigía Docker\0".encode_utf16().collect();
+                let h = CreateWindowExW(
+                    WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+                    clase.as_ptr(),
+                    titulo.as_ptr(),
+                    WS_POPUP,
+                    0,
+                    0,
+                    1,
+                    1,
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    GetModuleHandleW(std::ptr::null()),
+                    std::ptr::null(),
+                );
+                self.dialogo = h as isize;
+            }
+        }
+        let e = self.escala;
+        let (w, h) = (dialogo::ANCHO + 2.0 * dialogo::SOMBRA, dialogo::ALTO + 2.0 * dialogo::SOMBRA);
+        let (pw, ph) = ((w * e).ceil() as u32, (h * e).ceil() as u32);
+        let Some(mut lienzo) = Pixmap::new(pw, ph) else { return };
+        let aviso = dialogo::Aviso {
+            segundos: fin.saturating_duration_since(Instant::now()).as_secs() + 1,
+            total: ESPERA_REINICIO.as_secs(),
+            tope_gb: self.cfg.tope_gb,
+            margen_gb: self.cfg.margen_gb,
+            icono: &self.icono,
+        };
+        let mut zonas = vec![];
+        {
+            let mut p = Pintor { lienzo: Some(&mut lienzo), mascara: None, fuentes: &mut self.fuentes, escala: e, alfa: 1.0 };
+            dialogo::dibujar(&mut p, &mut Toque { zonas: &mut zonas, encima: self.dialogo_encima }, &aviso);
+        }
+        self.dialogo_zonas = zonas;
+        let pos = ((self.pantalla.0 - pw as i32) / 2, (self.pantalla.1 - ph as i32) * 2 / 5);
+        if let Some(c) = std::env::var_os("VIGIA_VOLCAR") {
+            let _ = std::fs::write(std::path::Path::new(&c).join(format!("dialogo-{pw}x{ph}.rgba")), lienzo.data());
+        }
+        let hwnd = self.dialogo as HWND;
+        presentar(hwnd, &lienzo, pos);
+        unsafe {
+            if IsWindowVisible(hwnd) == 0 {
+                ShowWindow(hwnd, SW_SHOW);
+                SetForegroundWindow(hwnd);
+            }
+        }
+    }
+
+    fn cerrar_dialogo(&mut self) {
+        if self.dialogo != 0 {
+            let h = std::mem::take(&mut self.dialogo) as HWND;
+            self.dialogo_zonas.clear();
+            self.dialogo_encima = None;
+            self.dialogo_siguiendo = false;
+            unsafe { DestroyWindow(h) };
+        }
+    }
+
+    fn reiniciar_y_compactar(&mut self) {
+        // Ya lanzado: no vuelve a contar hasta que el disco baje del umbral.
+        self.reinicio_cancelado = true;
+        // En pruebas solo se anota: no se cierra Docker.
+        if let Some(c) = std::env::var_os("VIGIA_VOLCAR") {
+            let _ = std::fs::write(std::path::Path::new(&c).join("orden.txt"), "ReiniciarYCompactar");
+            return;
+        }
+        let _ = self.tx.send(Accion::ReiniciarYCompactar);
+    }
+
+    fn tocar_dialogo(&mut self, z: Zona) {
+        let notch = VENTANA.load(Ordering::SeqCst) as HWND;
+        self.tocar(z, notch);
     }
 }
 
-/// Pasa el lienzo a la ventana con su transparencia (centrada arriba).
-fn presentar(hwnd: HWND, lienzo: &Pixmap, pantalla_w: i32) {
+/// Mensajes de la ventana de aviso: ratón y teclado (Esc cancela, Enter compacta).
+unsafe extern "system" fn procedimiento_dialogo(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    let punto = |lp: LPARAM| ((lp & 0xffff) as i16 as f32, ((lp >> 16) & 0xffff) as i16 as f32);
+    let zona = |a: &App, x: f32, y: f32| a.dialogo_zonas.iter().rev().find(|(c, _)| c.tiene(x / a.escala, y / a.escala)).map(|(_, z)| *z);
+    let hecho = match msg {
+        WM_MOUSEMOVE => con_app(|a| {
+            if !a.dialogo_siguiendo {
+                let mut t = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
+                unsafe { TrackMouseEvent(&mut t) };
+                a.dialogo_siguiendo = true;
+            }
+            let (x, y) = punto(lp);
+            let z = zona(a, x, y);
+            if z != a.dialogo_encima {
+                a.dialogo_encima = z;
+                a.pintar_dialogo();
+            }
+        }),
+        0x02A3 /* WM_MOUSELEAVE */ => con_app(|a| {
+            a.dialogo_siguiendo = false;
+            if a.dialogo_encima.take().is_some() {
+                a.pintar_dialogo();
+            }
+        }),
+        WM_SETCURSOR => {
+            if con_app(|a| a.dialogo_encima.is_some()).unwrap_or(false) {
+                unsafe { SetCursor(LoadCursorW(std::ptr::null_mut(), IDC_HAND)) };
+                return 1;
+            }
+            None
+        }
+        WM_LBUTTONUP => con_app(|a| {
+            let (x, y) = punto(lp);
+            if let Some(z) = zona(a, x, y) {
+                a.tocar_dialogo(z);
+            }
+        }),
+        WM_KEYDOWN => match wp as u16 {
+            0x1B => con_app(|a| a.tocar_dialogo(Zona::Cancelar)),
+            0x0D => con_app(|a| a.tocar_dialogo(Zona::CompactarYa)),
+            _ => None,
+        },
+        _ => None,
+    };
+    if hecho.is_some() { 0 } else { unsafe { DefWindowProcW(hwnd, msg, wp, lp) } }
+}
+
+/// Pasa el lienzo a la ventana con su transparencia, con la esquina en `(px, py)` de la pantalla.
+fn presentar(hwnd: HWND, lienzo: &Pixmap, (px, py): (i32, i32)) {
     let (w, h) = (lienzo.width() as i32, lienzo.height() as i32);
     unsafe {
         let pantalla = GetDC(std::ptr::null_mut());
@@ -459,7 +675,7 @@ fn presentar(hwnd: HWND, lienzo: &Pixmap, pantalla_w: i32) {
                 o[3] = i[3];
             }
             let viejo = SelectObject(mem, bmp);
-            let pos = POINT { x: (pantalla_w - w) / 2, y: 0 };
+            let pos = POINT { x: px, y: py };
             let tam = SIZE { cx: w, cy: h };
             let origen = POINT { x: 0, y: 0 };
             let mezcla = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA as u8 };

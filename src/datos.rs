@@ -14,6 +14,8 @@ pub enum Accion {
     CerrarYCompactar,
     Permiso,
     Encender,
+    /// Pasó tope + margen: limpiar caché, avisar a Windows del espacio libre y cerrar Docker para compactar.
+    ReiniciarYCompactar,
     /// Despierta al hilo para pedir la lista de contenedores ya.
     Refrescar,
     /// `docker start|stop|restart` sobre uno o varios contenedores.
@@ -154,6 +156,20 @@ pub fn trabajador(datos: Arc<Mutex<Datos>>, rx: Receiver<Accion>, ver_contenedor
                     Some(("Cerrando Docker", vec!["desktop".into(), "stop".into()]))
                 }
                 Accion::Encender => Some(("Encendiendo Docker", vec!["desktop".into(), "start".into()])),
+                Accion::ReiniciarYCompactar => {
+                    cambiar(&|d| d.trabajando = Some("Preparando la compactación"));
+                    sistema::oculto("docker", &["builder", "prune", "-a", "-f"]);
+                    sistema::recortar();
+                    let corriendo: Vec<String> = sistema::oculto("docker", &["ps", "-q"])
+                        .map(|o| String::from_utf8_lossy(&o.stdout).split_whitespace().map(str::to_string).collect())
+                        .unwrap_or_default();
+                    config::cambiar_estado(|e| {
+                        e.forzar = true;
+                        e.reabrir = true;
+                        e.contenedores_a_reabrir = corriendo.clone();
+                    });
+                    Some(("Cerrando Docker para compactar", vec!["desktop".into(), "stop".into()]))
+                }
                 Accion::Contenedores(ids, op) => {
                     let texto = match op {
                         "start" => "Iniciando",

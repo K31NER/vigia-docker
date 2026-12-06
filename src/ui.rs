@@ -52,6 +52,11 @@ pub enum Zona {
     Compactar,
     Ocultar,
     Encender,
+    MargenMenos,
+    MargenMas,
+    ReinicioAuto,
+    Cancelar,
+    CompactarYa,
     /// Índices de `datos::grupos` y de la lista de contenedores.
     Grupo(usize),
     GrupoIniciar(usize),

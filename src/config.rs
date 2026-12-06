@@ -11,13 +11,17 @@ pub struct Config {
     pub tope_gb: f64,
     /// Compactar solo al cerrar Docker si hay espacio que recuperar.
     pub compactar_auto: bool,
+    /// GB por encima del tope en los que se reinicia Docker para compactar.
+    pub margen_gb: f64,
+    /// Al pasar tope + margen: aviso de 60 s, cerrar Docker, compactar y volver a abrirlo.
+    pub reinicio_auto: bool,
     /// Altura de la barra en la pantalla (puntos).
     pub y: Option<f32>,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Self { tope_gb: 15.0, compactar_auto: true, y: None }
+        Self { tope_gb: 15.0, compactar_auto: true, margen_gb: 5.0, reinicio_auto: true, y: None }
     }
 }
 
@@ -29,6 +33,11 @@ pub struct Estado {
     pub usado_cuando: u64,
     /// Compactar al cerrar Docker aunque no se pase del mínimo («Cerrar Docker y compactar»).
     pub forzar: bool,
+    /// Volver a abrir Docker cuando termine la compactación (reinicio automático).
+    pub reabrir: bool,
+    /// Contenedores que corrían antes del reinicio: se vuelven a iniciar al reabrir Docker
+    /// (Docker no siempre los levanta solo, aunque tengan `restart: unless-stopped`).
+    pub contenedores_a_reabrir: Vec<String>,
     pub compactando: bool,
     pub ultima: Option<Compactacion>,
     pub aviso: Option<String>,

@@ -3,6 +3,7 @@
 
 pub mod ajustes;
 pub mod contenedores;
+pub mod dialogo;
 pub mod dormido;
 pub mod resumen;
 

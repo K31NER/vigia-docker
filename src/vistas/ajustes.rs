@@ -13,6 +13,21 @@ pub fn dibujar(p: &mut Pintor, t: &mut Toque, v: &Vista, x: f32, w: f32, mut y: 
     y += 34.0;
     y = nota(p, "Si el disco de Docker pasa de aquí, el notch se pone en rojo y te avisa.", GRIS, x, w, y) + 6.0;
 
+    p.texto("Margen de respaldo", x, y + 14.0, 14.0, NORMAL, BLANCO, 0.0);
+    mini_boton(p, t, Zona::MargenMas, "+", der - 30.0, y + 2.0);
+    p.texto(&format!("{:.0} GB", v.cfg.margen_gb), der - 38.0, y + 14.0, 14.0, NEGRITA, BLANCO, 1.0);
+    mini_boton(p, t, Zona::MargenMenos, "−", der - 120.0, y + 2.0);
+    y += 34.0;
+    p.texto("Reiniciar Docker para compactar", x, y + 12.0, 14.0, NORMAL, BLANCO, 0.0);
+    interruptor(p, t, Zona::ReinicioAuto, v.cfg.reinicio_auto, der - 40.0, y);
+    y += 32.0;
+    let texto = format!(
+        "Al llegar a {:.0} GB avisa 60 s, cierra Docker, compacta y lo vuelve a abrir. Puedes cancelarlo.",
+        v.cfg.tope_gb + v.cfg.margen_gb
+    );
+    y = nota(p, &texto, GRIS, x, w, y) + 6.0;
+    y = separador(p, x, der, y);
+
     p.texto("Compactar al cerrar Docker", x, y + 12.0, 14.0, NORMAL, BLANCO, 0.0);
     interruptor(p, t, Zona::Auto, v.cfg.compactar_auto, der - 40.0, y);
     y += 32.0;

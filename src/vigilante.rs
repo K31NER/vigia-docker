@@ -67,10 +67,20 @@ fn intentar() -> Resultado {
     let recuperable = est.usado.map(|u| tam.saturating_sub(u + BASE)).unwrap_or(0);
     let hace_falta = est.forzar || (cfg.compactar_auto && recuperable >= MINIMO);
     if !hace_falta || !sistema::tarea_instalada() {
+        reabrir_si_toca(&est);
         return Resultado::Listo;
     }
     // Hay que apagar WSL para soltar el disco: si hay otra distribución abierta, se espera.
     let otras: Vec<String> = sistema::distros_abiertas().into_iter().filter(|d| !d.starts_with("docker-desktop")).collect();
+    if !otras.is_empty() && est.reabrir {
+        // Reinicio automático: no se deja Docker cerrado esperando; se reabre y se avisa.
+        config::cambiar_estado(|e| {
+            e.forzar = false;
+            e.aviso = Some(format!("No se pudo compactar: {} estaba abierta en WSL.", otras.join(", ")));
+        });
+        reabrir_si_toca(&est);
+        return Resultado::Listo;
+    }
     if !otras.is_empty() {
         config::cambiar_estado(|e| {
             e.aviso = Some(format!(
@@ -87,6 +97,47 @@ fn intentar() -> Resultado {
         e.forzar = false;
         e.aviso = None;
     });
+    let inicio = config::ahora();
     oculto("schtasks", &["/run", "/tn", TAREA]);
+    if est.reabrir {
+        // Esperar a que termine la compactación y volver a abrir Docker.
+        std::thread::spawn(move || {
+            let limite = Instant::now() + Duration::from_secs(600);
+            while Instant::now() < limite {
+                sleep(Duration::from_secs(3));
+                let e: Estado = config::leer("estado.json");
+                let terminada = e.ultima.as_ref().is_some_and(|u| u.cuando >= inicio) || e.aviso.is_some();
+                if terminada && !e.compactando {
+                    break;
+                }
+            }
+            reabrir_si_toca(&config::leer("estado.json"));
+        });
+    }
     Resultado::Listo
+}
+
+/// Si Docker se cerró para compactar, volver a abrirlo y levantar los contenedores que corrían.
+fn reabrir_si_toca(est: &Estado) {
+    if !est.reabrir {
+        return;
+    }
+    let ids = est.contenedores_a_reabrir.clone();
+    config::cambiar_estado(|e| {
+        e.reabrir = false;
+        e.contenedores_a_reabrir.clear();
+    });
+    std::thread::spawn(move || {
+        oculto("docker", &["desktop", "start"]);
+        if ids.is_empty() {
+            return;
+        }
+        // Esperar al motor (hasta 3 min) y arrancar lo que estaba corriendo.
+        let limite = Instant::now() + Duration::from_secs(180);
+        while Instant::now() < limite && !sistema::motor_listo() {
+            sleep(Duration::from_secs(3));
+        }
+        let args: Vec<&str> = std::iter::once("start").chain(ids.iter().map(String::as_str)).collect();
+        oculto("docker", &args);
+    });
 }

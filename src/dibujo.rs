@@ -2,7 +2,7 @@
 
 use ab_glyph::{Font, FontVec, GlyphId, OutlineCurve, Point};
 use std::collections::HashMap;
-use tiny_skia::{FillRule, LineCap, Mask, Paint, Path, PathBuilder, Pixmap, Stroke, Transform};
+use tiny_skia::{FillRule, FilterQuality, LineCap, Mask, Paint, Path, PathBuilder, Pixmap, PixmapPaint, Stroke, Transform};
 
 pub type Rgba = [u8; 4];
 pub const NORMAL: u8 = 0;
@@ -209,6 +209,16 @@ impl Pintor<'_> {
         ancho
     }
 
+    /// Dibuja una imagen cuadrada de `tam` puntos con su esquina en (x, y).
+    pub fn imagen(&mut self, img: &Pixmap, x: f32, y: f32, tam: f32) {
+        let s = tam / img.width() as f32 * self.escala;
+        let t = Transform::from_row(s, 0.0, 0.0, s, x * self.escala, y * self.escala);
+        let pintura = PixmapPaint { opacity: self.alfa.clamp(0.0, 1.0), quality: FilterQuality::Bicubic, ..Default::default() };
+        if let Some(l) = self.lienzo.as_deref_mut() {
+            l.draw_pixmap(0, 0, img.as_ref(), &pintura, t, self.mascara);
+        }
+    }
+
     pub fn icono(&mut self, codigo: u32, cx: f32, cy: f32, tam: f32, c: Rgba) {
         let s = char::from_u32(codigo).unwrap_or('?').to_string();
         self.texto(&s, cx, cy, tam, ICONOS, c, 0.5);
@@ -234,6 +244,15 @@ pub fn redondeado(x: f32, y: f32, w: f32, h: f32, r: [f32; 4]) -> Path {
 
 /// El notch: cuelga del borde de arriba, esquinas de abajo redondas y hombros cóncavos de radio `f` a los lados.
 pub fn notch(f: f32, w: f32, h: f32, r: f32) -> Path {
+    camino_notch(f, w, h, r, true)
+}
+
+/// El contorno del notch sin el lado de arriba (para el borde rojo de alerta).
+pub fn borde_notch(f: f32, w: f32, h: f32, r: f32) -> Path {
+    camino_notch(f, w, h, r, false)
+}
+
+fn camino_notch(f: f32, w: f32, h: f32, r: f32, cerrar: bool) -> Path {
     let (x0, x1) = (f, f + w);
     let r = r.min(w / 2.0).min(h - f);
     let mut pb = PathBuilder::new();
@@ -245,6 +264,8 @@ pub fn notch(f: f32, w: f32, h: f32, r: f32) -> Path {
     pb.cubic_to(x1 - r + K * r, h, x1, h - r + K * r, x1, h - r);
     pb.line_to(x1, f);
     pb.cubic_to(x1, f - K * f, x1 + f - K * f, 0.0, x1 + f, 0.0);
-    pb.close();
+    if cerrar {
+        pb.close();
+    }
     pb.finish().expect("notch")
 }

@@ -20,10 +20,13 @@ disco virtual de Docker en WSL (`docker_data.vhdx`) crece pero nunca se encoge s
   - **Resumen**: disco, RAM y CPU; borrar caché de compilación o imágenes sin uso; cerrar Docker y compactar.
   - **Contenedores**: agrupados por proyecto de compose; iniciar, detener o reiniciar un contenedor o el
     grupo entero.
-  - **Ajustes**: el tope, compactar al cerrar Docker y ocultar el notch.
+  - **Ajustes**: el tope, el margen de respaldo, reiniciar para compactar, compactar al cerrar Docker y ocultar.
 - **Compacta solo al cerrar Docker** si hay espacio que recuperar: antes hace `fstrim` dentro de Docker para
   que la compactación recupere de verdad.
-- **Avisa si pasas el tope**: el anillo se pone rojo y la tarjeta se abre sola.
+- **Avisa si pasas el tope**: el notch se marca con un contorno rojo y la tarjeta se abre sola.
+- **Margen de respaldo** (5 GB por defecto): si el disco pasa de tope + margen, aparece una ventana en el
+  centro de la pantalla con 60 s de cuenta atrás. Si no se cancela, limpia la caché, cierra Docker, compacta
+  y lo vuelve a abrir levantando los contenedores que estaban corriendo.
 - **No toca tus datos**: nunca borra contenedores ni volúmenes, solo caché e imágenes que ningún contenedor usa.
 - **Liviano**: ventana nativa de Windows con transparencia por píxel, sin motor gráfico (~12 MB de RAM;
   el vigilante de fondo, ~8 MB). La lista de contenedores solo se consulta mientras se ve.

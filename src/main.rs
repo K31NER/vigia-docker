@@ -1,4 +1,4 @@
-// Sin consola: el vigilante corre de fondo y el panel es una barra flotante.
+// Sin consola: el vigilante corre de fondo y el notch es una ventana flotante.
 #![windows_subsystem = "windows"]
 
 mod config;
@@ -13,9 +13,11 @@ mod vistas;
 
 fn main() {
     match std::env::args().nth(1).as_deref() {
-        // La barra: la abre el vigilante cuando Docker Desktop está abierto.
+        // El notch: lo abre el vigilante y queda siempre (dormido con Docker apagado).
         Some("--panel") => {
-            if sistema::instancia_unica("Local\\VigiaDockerPanel") {
+            // Las pruebas (VIGIA_VOLCAR) pueden correr junto al notch instalado.
+            let candado = if std::env::var_os("VIGIA_VOLCAR").is_some() { r"Local\VigiaDockerPrueba" } else { r"Local\VigiaDockerPanel" };
+            if sistema::instancia_unica(candado) {
                 panel::correr();
             }
         }
@@ -25,7 +27,7 @@ fn main() {
         Some("--desinstalar") => tareas::desinstalar(),
         // Sin argumentos: el vigilante (arranca con Windows).
         _ => {
-            if sistema::instancia_unica("Local\\VigiaDockerVigilante") {
+            if sistema::instancia_unica(r"Local\VigiaDockerVigilante") {
                 vigilante::correr();
             }
         }
