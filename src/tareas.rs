@@ -59,7 +59,7 @@ pub fn instalar() {
         oculto_sistema("schtasks.exe", &["/create", "/tn", TAREA, "/xml", &ruta.to_string_lossy(), "/f"]);
     }
     let _ = std::fs::remove_file(&ruta);
-    oculto_sistema("reg.exe", &["add", RUN, "/v", "VigiaDocker", "/t", "REG_SZ", "/d", &format!("\"{exe}\""), "/f"]);
+    oculto_sistema("reg.exe", &["add", RUN, "/v", "VigiaDocker", "/t", "REG_SZ", "/d", &format!("\"{exe}\" --arranque"), "/f"]);
 }
 
 pub fn desinstalar() {

@@ -29,10 +29,17 @@ fn main() {
         Some("--compactar") => tareas::compactar(),
         Some("--instalar") => tareas::instalar(),
         Some("--desinstalar") => tareas::desinstalar(),
-        // Sin argumentos: el vigilante (arranca con Windows).
+        // Al encender el PC (clave Run): de fondo, y el notch solo si así está en Ajustes.
+        Some("--arranque") => {
+            if sistema::instancia_unica(r"Local\VigiaDockerVigilante") {
+                let cfg: config::Config = config::leer("config.json");
+                vigilante::correr(cfg.mostrar_al_arrancar);
+            }
+        }
+        // Sin argumentos (doble clic): el vigilante con el notch a la vista.
         _ => {
             if sistema::instancia_unica(r"Local\VigiaDockerVigilante") {
-                vigilante::correr();
+                vigilante::correr(true);
             } else {
                 // Doble clic con el vigilante ya corriendo: que vuelva a mostrar el notch.
                 sistema::pedir_mostrar();

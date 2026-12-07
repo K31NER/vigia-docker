@@ -483,6 +483,10 @@ impl App {
                 self.desplazamiento = 0.0;
             }
             Zona::Atras => self.sub_notch = false,
+            Zona::MostrarAlArrancar => {
+                self.cfg.mostrar_al_arrancar = !self.cfg.mostrar_al_arrancar;
+                self.guardar_cfg();
+            }
             Zona::Pastilla => {
                 self.cfg.pastilla = !self.cfg.pastilla;
                 if !self.cfg.pastilla {

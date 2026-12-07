@@ -19,6 +19,9 @@ pub struct Config {
     pub pastilla: bool,
     /// Segundos sin el ratón encima para volver de los indicadores a la pastilla.
     pub pastilla_seg: u32,
+    /// Mostrar el notch al encender el PC. Si no, corre de fondo y aparece con doble clic al programa,
+    /// con Ctrl + Alt + D o al abrir Docker.
+    pub mostrar_al_arrancar: bool,
     /// Volúmenes que nunca se borran desde el notch (nombre exacto, o prefijo terminado en «*»).
     pub protegidos: Vec<String>,
     /// Altura de la barra en la pantalla (puntos).
@@ -27,7 +30,7 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
-        Self { tope_gb: 15.0, compactar_auto: true, margen_gb: 5.0, reinicio_auto: true, pastilla: true, pastilla_seg: 3, protegidos: vec![], y: None }
+        Self { tope_gb: 15.0, compactar_auto: true, margen_gb: 5.0, reinicio_auto: true, pastilla: true, pastilla_seg: 3, mostrar_al_arrancar: false, protegidos: vec![], y: None }
     }
 }
 

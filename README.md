@@ -47,6 +47,8 @@ disco virtual de Docker en WSL (`docker_data.vhdx`) crece pero nunca se encoge s
   centro de la pantalla con 60 s de cuenta atrás. Si no se cancela, limpia la caché, cierra Docker, compacta
   y lo vuelve a abrir levantando los contenedores que estaban corriendo.
 - **Ocultar** lo esconde hasta que Docker se vuelva a abrir; hacer doble clic en el `.exe` lo muestra al instante.
+- **No estorba al encender el PC**: arranca de fondo sin mostrarse y el notch aparece al abrir Docker, con doble
+  clic al programa o con Ctrl + Alt + D. En Ajustes › Notch › «Mostrar al encender el PC» se puede cambiar.
 - **No toca tus datos**: nunca borra contenedores ni volúmenes, solo caché e imágenes que ningún contenedor usa.
 - **Liviano**: ventana nativa de Windows con transparencia por píxel, sin motor gráfico (~12 MB de RAM;
   el vigilante de fondo, ~8 MB). La lista de contenedores solo se consulta mientras se ve.

@@ -57,6 +57,12 @@ fn notch(p: &mut Pintor, t: &mut Toque, v: &Vista, x: f32, w: f32, mut y: f32) -
     p.texto("Notch", x + w / 2.0, y + 14.0, 14.0, NEGRITA, BLANCO, 0.5);
     y += 36.0;
 
+    p.texto("Mostrar al encender el PC", x, y + 12.0, 14.0, NORMAL, BLANCO, 0.0);
+    interruptor(p, t, Zona::MostrarAlArrancar, v.cfg.mostrar_al_arrancar, der - 40.0, y);
+    y += 32.0;
+    y = nota(p, "Apagado, corre de fondo y aparece al abrir Docker, con doble clic al programa o con Ctrl + Alt + D.", GRIS, x, w, y) + 6.0;
+    y = separador(p, x, der, y);
+
     p.texto("Modo pastilla", x, y + 12.0, 14.0, NORMAL, BLANCO, 0.0);
     interruptor(p, t, Zona::Pastilla, v.cfg.pastilla, der - 40.0, y);
     y += 32.0;

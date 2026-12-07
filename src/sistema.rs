@@ -90,15 +90,53 @@ pub fn pedir_mostrar() {
     }
 }
 
-/// Espera hasta `ms` o hasta que alguien pida mostrar el notch (true).
+/// Id del atajo Ctrl + Alt + D cuando lo tiene el vigilante.
+const ATAJO_VIGILANTE: i32 = 2;
+
+/// Toma (`tomar`) o suelta el atajo Ctrl + Alt + D en este hilo. `tiene` lleva si ya lo tiene.
+pub fn atajo(tiene: &mut bool, tomar: bool) {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey};
+    if *tiene == tomar {
+        return;
+    }
+    if tomar {
+        // Si otro programa lo tiene, se reintenta en la próxima vuelta.
+        *tiene = unsafe { RegisterHotKey(std::ptr::null_mut(), ATAJO_VIGILANTE, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, u32::from(b'D')) } != 0;
+    } else {
+        unsafe { UnregisterHotKey(std::ptr::null_mut(), ATAJO_VIGILANTE) };
+        *tiene = false;
+    }
+}
+
+/// Espera hasta `ms`, o hasta que alguien pida mostrar el notch (doble clic al programa) o se pulse el
+/// atajo: entonces devuelve true.
 pub fn esperar_mostrar(h: windows_sys::Win32::Foundation::HANDLE, ms: u32) -> bool {
     use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
-    use windows_sys::Win32::System::Threading::WaitForSingleObject;
-    if h.is_null() {
-        std::thread::sleep(std::time::Duration::from_millis(ms as u64));
-        return false;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MSG, MsgWaitForMultipleObjects, PM_REMOVE, PeekMessageW, QS_HOTKEY, WM_HOTKEY};
+    let fin = std::time::Instant::now() + std::time::Duration::from_millis(ms as u64);
+    loop {
+        // Primero los mensajes pendientes: el atajo llega como WM_HOTKEY a la cola del hilo.
+        let mut msg: MSG = unsafe { std::mem::zeroed() };
+        let mut pulsado = false;
+        while unsafe { PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, PM_REMOVE) } != 0 {
+            pulsado |= msg.message == WM_HOTKEY;
+        }
+        if pulsado {
+            return true;
+        }
+        let queda = fin.saturating_duration_since(std::time::Instant::now()).as_millis() as u32;
+        if queda == 0 {
+            return false;
+        }
+        let (n, hs) = if h.is_null() { (0, std::ptr::null()) } else { (1, &h as *const _) };
+        let r = unsafe { MsgWaitForMultipleObjects(n, hs, 0, queda, QS_HOTKEY) };
+        if n == 1 && r == WAIT_OBJECT_0 {
+            return true;
+        }
+        if r != WAIT_OBJECT_0 + n {
+            return false;
+        }
     }
-    unsafe { WaitForSingleObject(h, ms) == WAIT_OBJECT_0 }
 }
 
 pub fn exe() -> PathBuf {

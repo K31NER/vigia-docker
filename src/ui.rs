@@ -74,6 +74,7 @@ pub enum Zona {
     Notch,
     Atras,
     Pastilla,
+    MostrarAlArrancar,
     SegMenos,
     SegMas,
     /// Índices de `datos::grupos` y de la lista de contenedores.

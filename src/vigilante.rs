@@ -16,10 +16,14 @@ enum Resultado {
     Reintentar,
 }
 
-pub fn correr() {
+/// `mostrar`: si el notch sale de una vez. Si no, queda oculto hasta un doble clic al programa, el atajo
+/// Ctrl + Alt + D o que se abra Docker.
+pub fn correr(mostrar: bool) {
     let mut panel: Option<Child> = None;
-    // «Ocultar»: no se vuelve a mostrar hasta la próxima vez que se abra Docker.
-    let mut oculto_por_usuario = false;
+    // Oculto: por «Ocultar» o por arrancar sin mostrar. Sale con Docker, el doble clic o el atajo.
+    let mut oculto_por_usuario = !mostrar;
+    // Con el notch cerrado el atajo lo tiene el vigilante; con el notch abierto, el notch.
+    let mut atajo = false;
     let mut antes = sistema::docker_activo();
     // Docker se cerró: cuándo intentar compactar.
     let mut compactar_en: Option<Instant> = None;
@@ -39,10 +43,15 @@ pub fn correr() {
                 panel = None;
             }
             _ => {
+                panel = None;
                 if !oculto_por_usuario {
+                    sistema::atajo(&mut atajo, false);
                     panel = Command::new(sistema::exe()).arg("--panel").spawn().ok();
                 }
             }
+        }
+        if panel.is_none() {
+            sistema::atajo(&mut atajo, true);
         }
         if activo {
             compactar_en = None;
