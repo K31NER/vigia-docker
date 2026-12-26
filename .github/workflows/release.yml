@@ -1,0 +1,81 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Etiqueta ya existente que se quiere compilar (vacío: solo genera el artefacto)"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      # Etiqueta que se publica; vacía si se lanza a mano sobre una rama.
+      TAG: ${{ inputs.tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
+      # Runtime de C dentro del .exe: así no hace falta instalar Visual C++ Redistributable.
+      RUSTFLAGS: "-C target-feature=+crt-static"
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Comprobar la versión
+        run: |
+          $meta = cargo metadata --no-deps --locked --format-version 1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $version = ($meta | ConvertFrom-Json).packages[0].version
+          if ($env:TAG -and $env:TAG -cne "v$version") {
+            Write-Error "La etiqueta $env:TAG no coincide con la versión $version de Cargo.toml"
+            exit 1
+          }
+          "VERSION=$version" >> $env:GITHUB_ENV
+
+      # Todas las pruebas son de texto y geometría: no necesitan Docker, escritorio ni fuentes.
+      - name: Pruebas
+        run: cargo test --locked
+
+      - name: Compilar
+        run: cargo build --release --locked
+
+      - name: Preparar los archivos
+        run: |
+          $nombre = "Vigia-Docker-$env:VERSION-x64.exe"
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item target/release/vigia-docker.exe "dist/$nombre"
+          $hash = (Get-FileHash "dist/$nombre" -Algorithm SHA256).Hash.ToLower()
+          Set-Content dist/SHA256SUMS.txt "$hash  $nombre`n" -NoNewline -Encoding ascii
+          Get-Content dist/SHA256SUMS.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vigia-docker-windows-x64
+          path: dist/*
+          if-no-files-found: error
+
+      - name: Publicar la release
+        if: env.TAG != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $archivos = "dist/Vigia-Docker-$env:VERSION-x64.exe", "dist/SHA256SUMS.txt"
+          gh release view $env:TAG *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $env:TAG @archivos --clobber
+          } else {
+            gh release create $env:TAG @archivos --verify-tag --generate-notes --title "Vigía Docker $env:VERSION"
+          }

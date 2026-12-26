@@ -1,108 +1,195 @@
 <p align="center">
-  <img src="assets/icono-vigia.png" width="128" alt="Ícono de Vigía Docker" />
+  <img src="assets/icono-vigia.png" width="112" alt="Vigía Docker logo">
 </p>
 
 <h1 align="center">Vigía Docker</h1>
 
+<p align="center">A floating notch for Windows that watches Docker Desktop's disk and compacts it when you close Docker.</p>
+
+<p align="center"><b>English</b> · <a href="README.es.md">Español</a></p>
+
 <p align="center">
-  Un notch flotante para Windows que vigila el disco de Docker Desktop y lo compacta solo al cerrarlo.
+  <a href="https://github.com/K31NER/vigia-docker/releases/latest"><img src="https://img.shields.io/github/v/release/K31NER/vigia-docker?style=flat" alt="Latest release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue?style=flat" alt="MIT license"></a>
+  <a href="#requirements"><img src="https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D4?style=flat" alt="Windows 10 and 11"></a>
+  <a href="#build-from-source"><img src="https://img.shields.io/badge/Rust-2024-DEA584?style=flat&logo=rust&logoColor=white" alt="Rust, 2024 edition"></a>
 </p>
 
-## Qué hace
+Manage Docker visually without opening Docker Desktop, and keep its disk from growing out of control: Docker's virtual
+disk in WSL (`docker_data.vhdx`) grows but never shrinks by itself. *Vigía* is Spanish for "watchman" or "lookout".
 
-Maneja Docker de forma visual sin abrir Docker Desktop, y se ocupa de que su disco no crezca sin control: el
-disco virtual de Docker en WSL (`docker_data.vhdx`) crece pero nunca se encoge solo.
+The app's interface is in Spanish only. This page gives the Spanish name of each button in parentheses.
 
-- **Notch arriba en el centro**, como el de una Mac, en tres niveles:
-  1. **Pastilla**: solo el estado («Docker encendido», o el aviso en rojo si pasas el tope).
-  2. **Indicadores**: el disco frente a un tope (15 GB por defecto), la RAM y la CPU de WSL. Vuelve sola a
-     la pastilla al quitar el ratón (3 s por defecto, configurable hasta 60 s o desactivable).
-  3. **Tarjeta** con cuatro pestañas (abajo).
+<p align="center">
+  <img src="docs/capturas/nivel-3-tarjeta.png" width="760" alt="The open card with the summary: disk, RAM, CPU, cleanup buttons and the last compaction">
+</p>
 
-  Con Docker apagado queda una pastilla con el botón **Encender Docker**.
-- **La tarjeta** tiene cuatro pestañas:
-  - **Resumen**: disco, RAM y CPU; borrar caché de compilación o imágenes sin uso; cerrar Docker y
-    compactar, o solo cerrarlo sin compactar.
-  - **Contenedores**: agrupados por proyecto de compose; iniciar, detener o reiniciar un contenedor o el
-    grupo entero. Los puertos publicados se abren en el navegador con un clic, y cada contenedor tiene sus
-    **registros** en una ventana flotante (últimas 200 líneas, se actualizan solas, con botón para copiarlas).
-  - **Espacio**: imágenes, volúmenes y redes, con un selector para ver una lista a la vez (7 filas y el resto con la rueda). Las imágenes y volúmenes con su tamaño, y el **logo del lenguaje** de cada imagen (Python, Node,
-    Go, Rust, Java, .NET, PHP, Ruby, PostgreSQL, MySQL, Redis, MongoDB, Nginx; la ballena de Docker si no se
-    reconoce). Se deduce de las variables de la imagen (`PYTHON_VERSION`, `PG_MAJOR`…), así que funciona
-    también con imágenes propias. Solo se borra lo que no usa ningún contenedor, con
-    doble clic de confirmación; los volúmenes con **candado** (nombre exacto o prefijo con `*`, por ejemplo
-    `miproyecto_*`) nunca se borran desde aquí.
-  - **Ajustes**: el tope, el margen de respaldo, reiniciar para compactar, compactar al cerrar Docker,
-    **Notch ›** (modo pastilla y tiempo de vuelta) y ocultar.
-- **Compacta solo al cerrar Docker** si hay espacio que recuperar: antes hace `fstrim` dentro de Docker para
-  que la compactación recupere de verdad.
-- **Listas de 5 con scroll**: contenedores, imágenes y volúmenes muestran 5 filas y el resto se recorre con la
-  rueda, con una barrita de posición; el notch no crece aunque haya 15 proyectos.
-- **Avisa si un contenedor se cae**: si termina con error o sin memoria (no cuando lo detienes tú), la pastilla
-  se pone en ámbar con su nombre. Escucha los eventos de Docker por su tubería, sin preguntar cada pocos segundos.
-- **Historial de compactaciones** en el resumen: un mini gráfico del antes y el después.
-- **Atajo Ctrl + Alt + D** para abrir y cerrar el notch desde cualquier ventana.
-- **Avisa si pasas el tope**: la pastilla se marca con un contorno rojo y un mensaje corto.
-- **Margen de respaldo** (5 GB por defecto): si el disco pasa de tope + margen, aparece una ventana en el
-  centro de la pantalla con 60 s de cuenta atrás. Si no se cancela, limpia la caché, cierra Docker, compacta
-  y lo vuelve a abrir levantando los contenedores que estaban corriendo.
-- **Ocultar** lo esconde hasta que Docker se vuelva a abrir; hacer doble clic en el `.exe` lo muestra al instante.
-- **No estorba al encender el PC**: arranca de fondo sin mostrarse y el notch aparece al abrir Docker, con doble
-  clic al programa o con Ctrl + Alt + D. En Ajustes › Notch › «Mostrar al encender el PC» se puede cambiar.
-- **No toca tus datos**: nunca borra contenedores ni volúmenes, solo caché e imágenes que ningún contenedor usa.
-- **Liviano**: ventana nativa de Windows con transparencia por píxel, sin motor gráfico (~12 MB de RAM;
-  el vigilante de fondo, ~8 MB). La lista de contenedores solo se consulta mientras se ve.
+## Features
 
-## Capturas
+- **A notch at the top center of the screen**, like the one on a Mac, with three levels:
+  1. **Pill**: just the status ("Docker encendido", Docker is on), or a red warning if you go over the limit.
+  2. **Indicators**: disk usage against a limit (15 GB by default), plus WSL's RAM and CPU. It goes back to the pill when
+     the mouse leaves (3 s by default, up to 60 s, or turned off).
+  3. **Card** with four tabs, described below.
 
-| Nivel 1 · en reposo con Docker encendido | Nivel 2 · indicadores |
-| --- | --- |
-| ![Pastilla con «Docker encendido»](docs/capturas/nivel-1-pastilla.png) | ![Disco, RAM y CPU](docs/capturas/nivel-2-indicadores.png) |
+  With Docker off, a small pill remains. Click it for the **Turn on Docker** (*Encender Docker*) button.
+- **The card** has four tabs:
+  - **Summary** (*Resumen*): disk, RAM and CPU; delete the build cache or unused images; close Docker and compact, or just
+    close it without compacting.
+  - **Containers** (*Contenedores*): grouped by Compose project. Start, stop or restart a container, or start and stop the
+    whole group. Published ports open in the browser with one click, and each container has its **logs** in a floating
+    window (last 200 lines, refreshed automatically, with a copy button).
+  - **Space** (*Espacio*): images, volumes and networks, one list at a time. Images and volumes show their size, and each
+    image shows its **language logo** (Python, Node, Go, Rust, Java, .NET, PHP, Ruby, PostgreSQL, MySQL, Redis, MongoDB,
+    Nginx, or the Docker whale if it isn't recognized). The language comes from the image's variables (`PYTHON_VERSION`,
+    `PG_MAJOR`…), so it also works with your own images; without them, it comes from the image name. You can only delete
+    what no container uses, with a second click to confirm. **Locked** volumes can never be deleted from here. The padlock
+    locks a volume by its exact name; for a prefix, add an entry such as `miproyecto_*` to `protegidos` in `config.json`.
+  - **Settings** (*Ajustes*): the limit, the safety margin, restart to compact, compact when Docker closes, **Notch ›**
+    (pill mode, return time and showing it at startup) and hide.
+- **Compacts by itself when you close Docker** if there are more than 3 GB to recover. While Docker is open it runs
+  `fstrim` inside Docker, so that compacting really recovers the space.
+- **Scrolling lists**: Containers shows the height of 5 groups and Space shows 7 rows. Use the mouse wheel for the rest;
+  the notch doesn't grow even with 15 projects.
+- **Warns you if a container crashes**: if it exits with an error or runs out of memory (not when you stop it), the pill
+  turns amber and shows its name. It listens to Docker's events through its pipe instead of polling every few seconds.
+- **Compaction history** in the summary: a small before-and-after chart.
+- **Ctrl + Alt + D** opens and closes the notch from any window.
+- **Warns you if you go over the limit**: the pill gets a red outline and a short message.
+- **Safety margin** (5 GB by default): if the disk goes over limit + margin, a window with a 60 s countdown appears in the
+  center of the screen. Unless you cancel, it clears the build cache, closes Docker, compacts, and opens it again with the
+  containers that were running. You can turn this off in Settings.
+- **Hide** (*Ocultar*) keeps it out of sight until Docker opens again. Double-clicking the `.exe` brings it back at once.
+- **Stays out of the way at startup**: it starts in the background, and the notch appears when you open Docker,
+  double-click the program or press Ctrl + Alt + D. You can change this in *Ajustes › Notch › Mostrar al encender el PC*.
+- **Careful with your data**: it never deletes containers. The only thing it deletes by itself is the build cache, and only
+  in the restart described above. Images, volumes and networks are deleted only when you ask, and only if no container uses
+  them.
+- **Lightweight**: a native Windows window with per-pixel transparency and no graphics engine (~12 MB of RAM; the
+  background watcher, ~8 MB). The container list is only queried while it is visible.
 
-**Nivel 3 · tarjeta con pestañas**
+## Screenshots
 
-![Tarjeta desplegada con el resumen](docs/capturas/nivel-3-tarjeta.png)
+| Level 1 · idle with Docker on | Level 2 · indicators |
+|---|---|
+| ![Pill that says "Docker encendido"](docs/capturas/nivel-1-pastilla.png) | ![Disk, RAM and CPU](docs/capturas/nivel-2-indicadores.png) |
+| **Over the limit: red outline** | **Over limit + margin: compaction warning** |
+| ![Pill with a red outline](docs/capturas/aviso-tope.png) | ![Window with a countdown](docs/capturas/aviso-compactar.png) |
 
-| Pasó el tope: contorno rojo | Pasó tope + margen: aviso para compactar |
-| --- | --- |
-| ![Pastilla con contorno rojo](docs/capturas/aviso-tope.png) | ![Ventana con cuenta atrás](docs/capturas/aviso-compactar.png) |
+The screenshots use demo data (`VIGIA_DEMO`) on a generic background. The card at the top of this page was captured before
+the Space tab was added.
 
-Las capturas usan datos de demostración (`VIGIA_DEMO`) sobre un fondo genérico.
+## Install
 
-## Instalación
+### Requirements
+
+- Windows 10 or 11, 64-bit.
+- Docker Desktop on WSL 2, version 4.37 or later (the first with the `docker desktop start` and `stop` commands), with its
+  disk in the default location: `%LOCALAPPDATA%\Docker\wsl\disk\docker_data.vhdx`.
+- A Windows account with administrator rights, to install it.
+
+### Download
+
+1. Download `Vigia-Docker-<version>-x64.exe` from the
+   [latest release](https://github.com/K31NER/vigia-docker/releases/latest). There is no separate installer: the program
+   installs itself.
+2. Open PowerShell and run this, with the version you downloaded. Windows will ask for administrator permission:
+
+   ```powershell
+   Start-Process "$env:USERPROFILE\Downloads\Vigia-Docker-0.1.0-x64.exe" -ArgumentList "--instalar" -Verb RunAs -Wait
+   ```
+
+3. Open the installed copy:
+
+   ```powershell
+   & "C:\Program Files\VigiaDocker\Vigia Docker.exe"
+   ```
+
+The file is not signed, so SmartScreen may warn you. If you trust the download, choose **More info → Run anyway**. To check
+it first, compare the output of `Get-FileHash` with `SHA256SUMS.txt` from the same release.
+
+`--instalar` copies the program to `C:\Program Files\VigiaDocker`, creates the scheduled task that compacts the disk (so it
+doesn't ask for permission every time) and makes the watcher start with Windows from there. It shows no message when it
+finishes. It must run as administrator: from a normal terminal without `-Verb RunAs`, it does nothing.
+
+**Without installing**, double-clicking the downloaded file opens the notch and lets you manage Docker, but it can't compact
+the disk or start with Windows. You can install it later from the notch, with Docker open: **Settings → Grant permission**
+(*Ajustes → Dar permiso*). The copy that was already open keeps running until you sign out of Windows.
+
+### Update and uninstall
+
+To update, run `--instalar` again with the new version, then sign out of Windows and back in.
+
+To uninstall, this removes the scheduled task and the startup entry:
+
+```powershell
+Start-Process "C:\Program Files\VigiaDocker\Vigia Docker.exe" -ArgumentList "--desinstalar" -Verb RunAs -Wait
+```
+
+Then sign out, sign back in and delete `C:\Program Files\VigiaDocker`. Settings are kept in `%APPDATA%\VigiaDocker`. The
+compaction log is `C:\Program Files\VigiaDocker\compactar.log`.
+
+### Build from source
+
+You need [Rust](https://rustup.rs) 1.88 or later with the MSVC build tools:
 
 ```powershell
 cargo build --release
-.	arget
-eleaseigia-docker.exe --instalar   # pide administrador una vez
+Start-Process ".\target\release\vigia-docker.exe" -ArgumentList "--instalar" -Verb RunAs -Wait
 & "C:\Program Files\VigiaDocker\Vigia Docker.exe"
 ```
 
-`--instalar` copia el programa a `C:\Program Files\VigiaDocker`, crea la tarea programada que compacta (así
-no pide permiso cada vez) y hace que el vigilante arranque con Windows desde ahí. Para actualizar, se vuelve a
-correr `--instalar` con la versión nueva. `--desinstalar` quita la tarea y el arranque. Los ajustes quedan en
-`%APPDATA%\VigiaDocker`; el registro de las compactaciones, en `Program Files\VigiaDocker\compactar.log`.
+Run the tests with `cargo test`.
 
-Requisitos: Windows 10/11 con Docker Desktop sobre WSL 2.
+## How it compacts
 
-## Seguridad
+1. It waits 15 seconds after Docker closes, so that Docker releases the disk.
+2. If another WSL distribution is open, it waits and shows a notice. Otherwise it runs `wsl --shutdown`.
+3. The scheduled task runs `diskpart` as administrator: it attaches the disk as read-only, runs `compact vdisk` and detaches
+   it.
 
-La compactación corre como administrador sin preguntar (tarea programada), así que esa parte está cerrada:
+This shrinks the disk file. It does not delete anything inside it.
 
-- El programa que corre la tarea está en Program Files, donde solo escribe un administrador; si se lanza
-  desde otra carpeta, se niega a compactar.
-- `diskpart`, `schtasks` y `reg` se llaman por su ruta en System32, no se buscan en la carpeta ni en el PATH.
-- La ruta del disco se pide a Windows (no a variables de entorno), se valida, y el guion va directo a diskpart
-  sin archivos temporales.
-- La parte elevada no escribe en las carpetas del usuario: avisa que terminó con un evento de Windows y el
-  vigilante, sin permisos, guarda el resultado.
+## Security
 
-## Créditos
+Compaction runs as administrator without asking (scheduled task), so that part is locked down:
 
-- Ballena del ícono: [Kubai Icons](https://github.com/kubai087/kubai-icons) (MIT).
-- Logos de los lenguajes: [Simple Icons](https://simpleicons.org) (CC0 1.0). Las marcas pertenecen a sus dueños.
-- Íconos de los indicadores: [Material Icons](https://github.com/google/material-design-icons) de Google (Apache 2.0).
+- The program run by the task lives in Program Files, where only an administrator can write. If launched from another
+  folder, it refuses to compact.
+- `diskpart`, `schtasks` and `reg` are called by their path in System32; they are not looked up in the current folder or the
+  PATH.
+- The disk path is requested from Windows (not from environment variables) and validated, and the script goes straight to
+  diskpart with no temporary files.
+- The elevated compaction does not write to user folders: it signals that it finished with a Windows event, and the watcher,
+  without elevated permissions, saves the result.
 
-## Licencia
+Two more things worth knowing:
+
+- During installation, also as administrator, the task definition is written to a temporary file that is deleted right away.
+- To run `fstrim` and measure the disk, it starts a temporary **privileged** container from the `alpine` image, which Docker
+  downloads if you don't have it. It does this when Docker opens, about every 10 minutes, after a cleanup and before an
+  automatic restart.
+
+## Code
+
+| File | Contents |
+|---|---|
+| `src/main.rs` | Startup modes: notch, watcher, install and compact |
+| `src/vigilante.rs` | Background process: opens the notch and decides when to compact |
+| `src/tareas.rs` | Installation, scheduled task and compaction with `diskpart` |
+| `src/sistema.rs` | Everything that touches Windows, WSL and Docker |
+| `src/datos.rs`, `src/eventos.rs` | Data and commands for Docker, and crash detection |
+| `src/panel.rs`, `src/vistas/` | The notch window and each of its views |
+| `src/config.rs` | Settings and shared state |
+
+## Credits
+
+- Whale in the icon: [Kubai Icons](https://github.com/kubai087/kubai-icons) (MIT).
+- Language logos: [Simple Icons](https://simpleicons.org) (CC0 1.0). Trademarks belong to their owners.
+- Indicator icons: [Material Icons](https://github.com/google/material-design-icons) by Google (Apache 2.0).
+
+This is an independent project, not affiliated with Docker, Inc.
+
+## License
 
 [MIT](LICENSE)
