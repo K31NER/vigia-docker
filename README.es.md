@@ -97,7 +97,7 @@ es anterior a la pestaña Espacio.
 2. Abre PowerShell y ejecuta esto, con la versión que descargaste. Windows pedirá permiso de administrador:
 
    ```powershell
-   Start-Process "$env:USERPROFILE\Downloads\Vigia-Docker-0.1.0-x64.exe" -ArgumentList "--instalar" -Verb RunAs -Wait
+   Start-Process "$env:USERPROFILE\Downloads\Vigia-Docker-0.1.1-x64.exe" -ArgumentList "--instalar" -Verb RunAs -Wait
    ```
 
 3. Abre la copia instalada:
@@ -166,7 +166,9 @@ La compactación corre como administrador sin preguntar (tarea programada), así
 
 Dos cosas más que conviene saber:
 
-- Al instalar, también como administrador, la definición de la tarea se escribe en un archivo temporal que se borra enseguida.
+- Al instalar, también como administrador, la definición de la tarea se escribe en un archivo de
+  `C:\Program Files\VigiaDocker`, donde solo la puede cambiar un administrador, y se borra enseguida. Si no se puede escribir
+  ahí, la tarea no se crea.
 - Para hacer `fstrim` y medir el disco, arranca un contenedor temporal **con privilegios** de la imagen `alpine`, que Docker
   descarga si no la tienes. Lo hace al abrir Docker, cada 10 minutos más o menos, después de una limpieza y antes de un
   reinicio automático.

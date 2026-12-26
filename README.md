@@ -96,7 +96,7 @@ the Space tab was added.
 2. Open PowerShell and run this, with the version you downloaded. Windows will ask for administrator permission:
 
    ```powershell
-   Start-Process "$env:USERPROFILE\Downloads\Vigia-Docker-0.1.0-x64.exe" -ArgumentList "--instalar" -Verb RunAs -Wait
+   Start-Process "$env:USERPROFILE\Downloads\Vigia-Docker-0.1.1-x64.exe" -ArgumentList "--instalar" -Verb RunAs -Wait
    ```
 
 3. Open the installed copy:
@@ -165,7 +165,8 @@ Compaction runs as administrator without asking (scheduled task), so that part i
 
 Two more things worth knowing:
 
-- During installation, also as administrator, the task definition is written to a temporary file that is deleted right away.
+- During installation, also as administrator, the task definition is written to a file in `C:\Program Files\VigiaDocker`,
+  where only an administrator can change it, and deleted right away. If it can't be written there, the task isn't created.
 - To run `fstrim` and measure the disk, it starts a temporary **privileged** container from the `alpine` image, which Docker
   downloads if you don't have it. It does this when Docker opens, about every 10 minutes, after a cleanup and before an
   automatic restart.

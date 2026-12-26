@@ -61,6 +61,28 @@ jobs:
           Set-Content dist/SHA256SUMS.txt "$hash  $nombre`n" -NoNewline -Encoding ascii
           Get-Content dist/SHA256SUMS.txt
 
+      # El runner es administrador: se instala de verdad y se comprueba antes de publicar nada.
+      - name: Probar la instalación
+        run: |
+          $exe = (Get-ChildItem dist/*.exe).FullName
+          $carpeta = Join-Path $env:ProgramFiles 'VigiaDocker'
+          $instalado = Join-Path $carpeta 'Vigia Docker.exe'
+          # La segunda vez actualiza sobre la primera.
+          foreach ($vez in 1, 2) {
+            $p = Start-Process $exe -ArgumentList '--instalar' -PassThru
+            if (-not $p.WaitForExit(60000)) { $p.Kill(); throw "--instalar no terminó (vez $vez)" }
+            if ((Get-FileHash $instalado).Hash -ne (Get-FileHash $exe).Hash) { throw "La copia instalada no coincide (vez $vez)" }
+            if (Test-Path (Join-Path $carpeta 'tarea.xml')) { throw 'Quedó el XML de la tarea' }
+            $tarea = Get-ScheduledTask | Where-Object { $_.Actions.Arguments -eq '--compactar' }
+            if (@($tarea).Count -ne 1) { throw 'No se creó la tarea' }
+            if ($tarea.Actions.Execute.Trim('"') -ne $instalado) { throw "La tarea apunta a $($tarea.Actions.Execute)" }
+            if ($tarea.Principal.RunLevel -ne 'Highest') { throw 'La tarea no es de administrador' }
+          }
+          $p = Start-Process $instalado -ArgumentList '--desinstalar' -PassThru
+          if (-not $p.WaitForExit(60000)) { $p.Kill(); throw '--desinstalar no terminó' }
+          if (Get-ScheduledTask | Where-Object { $_.Actions.Arguments -eq '--compactar' }) { throw 'La tarea sigue ahí' }
+          'Instalación, actualización y desinstalación correctas'
+
       - uses: actions/upload-artifact@v4
         with:
           name: vigia-docker-windows-x64

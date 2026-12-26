@@ -1,7 +1,8 @@
 //! Todo lo que toca Windows, WSL y Docker.
 
+use std::fs::{File, OpenOptions};
 use std::os::windows::process::CommandExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 pub const GB: f64 = 1024.0 * 1024.0 * 1024.0;
@@ -141,6 +142,28 @@ pub fn esperar_mostrar(h: windows_sys::Win32::Foundation::HANDLE, ms: u32) -> bo
 
 pub fn exe() -> PathBuf {
     std::env::current_exe().unwrap_or_default()
+}
+
+/// Abre `ruta` solo si es el mismo archivo desde el que corre este proceso (lo comprueba Windows, no el nombre).
+/// Mientras siga abierto nadie lo puede cambiar.
+pub fn abrir_si_es_este(ruta: &Path) -> Option<File> {
+    use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
+    use windows_sys::Wdk::System::Threading::{NtQueryInformationProcess, ProcessImageFileMapping};
+    use windows_sys::Win32::Foundation::{GENERIC_EXECUTE, GENERIC_READ, HANDLE};
+    use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+    let f = OpenOptions::new().access_mode(GENERIC_READ | GENERIC_EXECUTE).share_mode(FILE_SHARE_READ).open(ruta).ok()?;
+    let mut h: HANDLE = f.as_raw_handle();
+    let st = unsafe {
+        NtQueryInformationProcess(
+            GetCurrentProcess(),
+            ProcessImageFileMapping,
+            (&raw mut h).cast(),
+            size_of::<HANDLE>() as u32,
+            std::ptr::null_mut(),
+        )
+    };
+    (st == 0).then_some(f)
 }
 
 /// Carpeta conocida de Windows pedida a la API (no a las variables de entorno, que el usuario puede cambiar
@@ -410,5 +433,20 @@ pub fn hace(cuando: u64) -> String {
         60..3600 => format!("hace {} min", s / 60),
         3600..86400 => format!("hace {} h", s / 3600),
         _ => format!("hace {} días", s / 86400),
+    }
+}
+
+#[cfg(test)]
+mod pruebas {
+    #[test]
+    fn solo_abre_el_exe_que_corre() {
+        let exe = super::exe();
+        assert!(super::abrir_si_es_este(&exe).is_some());
+        // Una copia idéntica es otro archivo.
+        let copia = exe.with_extension("copia");
+        std::fs::copy(&exe, &copia).unwrap();
+        let abierta = super::abrir_si_es_este(&copia);
+        let _ = std::fs::remove_file(&copia);
+        assert!(abierta.is_none());
     }
 }
